@@ -45,6 +45,7 @@ function boot() {
   bindPay();
   bindAutoRefreshOnAppOpen();
   render();
+  bindPressButtons();
   bindScreens(); // after render: the pay screen needs the outstanding amount
   updateSyncStatus();
   autoPull();
@@ -1606,6 +1607,44 @@ function showScreen(name) {
   document.body.dataset.currentScreen = target.dataset.screen;
   if (target.dataset.screen === "invoice") window.renderInvoice?.();
   if (changed) window.scrollTo(0, 0);
+}
+
+// The big buttons press down under the finger (CSS :active / .is-pressed). Phones only show :active
+// with a touch listener, and a tap is so short the press would not be seen, so the home buttons
+// hold their action for a moment while the button goes down and the icon pops back.
+function bindPressButtons() {
+  const pressDelayMs = 140;
+  const buttons = [...document.querySelectorAll(".home-button, .pay-done-button, .invoice-link")];
+  if (!buttons.length) return;
+  document.addEventListener("touchstart", () => {}, { passive: true });
+
+  buttons.forEach((button) => {
+    const release = () => button.classList.remove("is-pressed");
+    button.addEventListener("pointerdown", () => button.classList.add("is-pressed"));
+    ["pointerup", "pointercancel", "pointerleave"].forEach((type) => button.addEventListener(type, release));
+    button.addEventListener("animationend", () => button.classList.remove("was-pressed"));
+
+    // Only the home buttons wait: "โอนแล้ว แนบสลิป" must open the photo picker inside the tap itself.
+    if (!button.classList.contains("home-button")) return;
+    button.addEventListener("click", (event) => {
+      if (button.dataset.pressReady === "1") {
+        delete button.dataset.pressReady;
+        return;
+      }
+      if (button.disabled) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      button.classList.add("is-pressed");
+      window.setTimeout(() => {
+        button.classList.remove("is-pressed");
+        button.classList.remove("was-pressed");
+        void button.offsetWidth; // restart the pop
+        button.classList.add("was-pressed");
+        button.dataset.pressReady = "1";
+        button.click();
+      }, pressDelayMs);
+    }, true);
+  });
 }
 
 function goToScreen(name) {

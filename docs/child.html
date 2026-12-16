@@ -10,7 +10,7 @@
     <link rel="apple-touch-icon" href="./assets/ohm-wallet-icon.svg?v=20260811-wallet-svg" />
     <link rel="icon" type="image/svg+xml" href="./assets/ohm-wallet-icon.svg?v=20260811-wallet-svg" />
     <link rel="manifest" href="./child-manifest.webmanifest?v=20260811-smart-paste" />
-    <link rel="stylesheet" href="./styles.css?v=20261216-child" />
+    <link rel="stylesheet" href="./styles.css?v=20261216-press" />
     <style>
       .official-panel {
         display: grid;
@@ -43,9 +43,18 @@
       <section data-screen="home" class="screen">
         <div id="pay-card" class="home-buttons">
           <a class="home-button home-button-add" href="#add">
-            <svg class="home-button-icon" viewBox="0 0 48 48" aria-hidden="true">
-              <circle cx="24" cy="24" r="19" />
-              <path d="M24 15v18M15 24h18" />
+            <svg class="home-button-icon icon-3d" viewBox="0 0 64 64" aria-hidden="true">
+              <defs>
+                <linearGradient id="icon-plus" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6fe596" /><stop offset="1" stop-color="#1f9a49" /></linearGradient>
+              </defs>
+              <g stroke="none">
+                <path d="M12 6h32v50l-5.3-3.2-5.4 3.2-5.3-3.2-5.4 3.2-5.3-3.2L12 56z" fill="#fff7ea" stroke="#ead8b8" stroke-width="2" stroke-linejoin="round" />
+                <path d="M18 17h20M18 25h20M18 33h11" stroke="#b8955a" stroke-width="3.2" stroke-linecap="round" fill="none" />
+                <circle cx="46" cy="45" r="13" fill="#0e5a2a" transform="translate(0 2)" />
+                <circle cx="46" cy="45" r="13" fill="url(#icon-plus)" stroke="#fff" stroke-width="2.6" />
+                <path d="M46 38.5v13M39.5 45h13" stroke="#fff" stroke-width="4.2" stroke-linecap="round" />
+                <ellipse cx="42" cy="39" rx="4.5" ry="2" fill="#fff" opacity=".45" />
+              </g>
             </svg>
             <span class="home-button-text">
               <strong>บันทึกรายจ่าย</strong>
@@ -53,9 +62,24 @@
             </span>
           </a>
           <button id="pay-button" class="home-button home-button-pay" type="button">
-            <svg class="home-button-icon" viewBox="0 0 48 48" aria-hidden="true">
-              <rect x="4" y="12" width="40" height="24" rx="4" />
-              <circle cx="24" cy="24" r="6" />
+            <svg class="home-button-icon icon-3d" viewBox="0 0 64 64" aria-hidden="true">
+              <defs>
+                <linearGradient id="icon-note" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8ef0a2" /><stop offset="1" stop-color="#2e9d4c" /></linearGradient>
+                <linearGradient id="icon-coin" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff1a8" /><stop offset="1" stop-color="#e3a81b" /></linearGradient>
+              </defs>
+              <g stroke="none">
+                <rect x="5" y="19" width="44" height="28" rx="5" fill="#1d6b34" transform="rotate(-9 27 33)" />
+                <rect x="9" y="14" width="44" height="28" rx="5" fill="url(#icon-note)" stroke="#1d6b34" stroke-width="2.2" />
+                <rect x="13" y="18" width="36" height="20" rx="3" fill="none" stroke="#1d6b34" stroke-width="1.4" stroke-dasharray="2 2" opacity=".6" />
+                <circle cx="31" cy="28" r="7.5" fill="#d9f8df" stroke="#1d6b34" stroke-width="2" />
+                <text x="31" y="32.5" text-anchor="middle" font-size="12" font-weight="800" font-family="Sarabun, sans-serif" fill="#1d6b34">฿</text>
+                <ellipse cx="47" cy="55" rx="11" ry="4.5" fill="#a8740a" />
+                <rect x="36" y="47" width="22" height="8" fill="#d49a12" />
+                <ellipse cx="47" cy="47" rx="11" ry="4.5" fill="#b8820e" />
+                <rect x="36" y="41" width="22" height="6" fill="#e3ab1f" />
+                <ellipse cx="47" cy="41" rx="11" ry="4.5" fill="url(#icon-coin)" stroke="#a8740a" stroke-width="1.6" />
+                <ellipse cx="44" cy="40" rx="4" ry="1.4" fill="#fff" opacity=".7" />
+              </g>
             </svg>
             <span class="home-button-text">
               <strong>ส่ง QR ให้หม่าม๊าโอน</strong>
@@ -64,9 +88,19 @@
             </span>
           </button>
           <a class="home-button home-button-details" href="#details">
-            <svg class="home-button-icon" viewBox="0 0 48 48" aria-hidden="true">
-              <rect x="9" y="5" width="30" height="38" rx="4" />
-              <path d="M16 15h16M16 23h16M16 31h10" />
+            <svg class="home-button-icon icon-3d" viewBox="0 0 64 64" aria-hidden="true">
+              <defs>
+                <linearGradient id="icon-glass" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e6f4ff" /><stop offset="1" stop-color="#8cc6f2" /></linearGradient>
+              </defs>
+              <g stroke="none">
+                <rect x="13" y="10" width="34" height="46" rx="5" fill="#0b1730" opacity=".25" transform="translate(2 3)" />
+                <rect x="11" y="8" width="34" height="46" rx="5" fill="#fffdf6" stroke="#0b1730" stroke-width="2.4" />
+                <rect x="20" y="3.5" width="16" height="9" rx="3" fill="#0b1730" />
+                <path d="M18 22h20M18 30h20M18 38h11" stroke="#b8955a" stroke-width="3.2" stroke-linecap="round" fill="none" />
+                <path d="M50 50l8 8" stroke="#0b1730" stroke-width="6" stroke-linecap="round" />
+                <circle cx="43" cy="43" r="10" fill="url(#icon-glass)" stroke="#0b1730" stroke-width="4" />
+                <path d="M38 40a6 6 0 0 1 5-4" stroke="#fff" stroke-width="2.4" stroke-linecap="round" fill="none" />
+              </g>
             </svg>
             <span class="home-button-text">
               <strong>ตรวจรายละเอียดค่าใช้จ่าย</strong>
@@ -209,8 +243,8 @@
     </div>
     <script src="./config.js?v=20260810-sync"></script>
     <script src="./promptpay.js?v=20261216-pay"></script>
-    <script src="./app.js?v=20261216-child"></script>
+    <script src="./app.js?v=20261216-press"></script>
     <script src="./official.js?v=20261216-delete"></script>
-    <script src="./invoice.js?v=20261216-child"></script>
+    <script src="./invoice.js?v=20261216-press"></script>
   </body>
 </html>
