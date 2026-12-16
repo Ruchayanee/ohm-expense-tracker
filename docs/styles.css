@@ -967,3 +967,21 @@ button.item-delete:hover {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
+
+/* Mother's slip form: the typed fields stay folded away unless the slip needs checking. */
+.slip-details {
+  margin-top: 4px;
+}
+.slip-details > summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--navy, #13254a);
+  padding: 8px 0;
+}
+.slip-details[open] > summary {
+  margin-bottom: 8px;
+}
+.slip-check .slip-undo {
+  margin-top: 8px;
+  align-self: flex-start;
+}

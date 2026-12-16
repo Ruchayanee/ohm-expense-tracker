@@ -161,47 +161,23 @@ function bindMother() {
       return;
     }
 
-    let remaining = transferAmount;
-    const transfer = {
-      id: crypto.randomUUID(),
-      date: value("#transfer-date"),
-      amount: transferAmount,
-      note: buildSlipNote(slipText, recipientMatched),
-      items: [],
-      slip: {
-        fileName: slipDraft.fileName,
-        image: slipDraft.image,
-        attachedDate: slipDraft.attachedDate,
-        recipientMatched,
-        checkedText: slipText,
-        remainingAfterTransfer: getRemainingAfterTransfer(transferAmount)
-      },
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      deletedAt: 0
-    };
-
-    for (const expense of getUnpaidExpenses()) {
-      if (remaining <= 0) break;
-
-      const due = round(expense.amount - expense.paid);
-      const applied = Math.min(due, remaining);
-      expense.paid = round(expense.paid + applied);
-      remaining = round(remaining - applied);
-      transfer.items.push({ expenseId: expense.id, amount: applied });
+    const duplicate = findDuplicateSlip(slipText);
+    if (duplicate
+      && !confirm(`สลิปนี้ตรงกับการโอนวันที่ ${duplicate.date} ยอด ${money.format(duplicate.amount)} ที่บันทึกไว้แล้ว\nบันทึกซ้ำใช่ไหม?`)) {
+      return;
     }
 
-    state.transfers.push(transfer);
-    payAmountEdited = false;
-    event.target.reset();
-    document.querySelector("#slip-attached-date").value = "";
-    slipDraft = null;
-    slipOcr = null;
-    renderSlipPreview();
-    renderSlipCheck();
-    saveState();
-    pushToSheet(true);
-    render();
+    recordSlipTransfer(transferAmount, slipText, recipientMatched);
+  });
+
+  document.querySelector("#slip-check")?.addEventListener("click", (event) => {
+    const button = event.target.closest?.("[data-undo-transfer]");
+    if (!button) return;
+    deleteTransfer(button.dataset.undoTransfer);
+    if (!activeTransfers().some((entry) => entry.id === button.dataset.undoTransfer)) {
+      slipOcr = null;
+      renderSlipCheck();
+    }
   });
 
   document.querySelector("#transfer-list")?.addEventListener("click", (event) => {
@@ -697,6 +673,127 @@ function groupByCategory(items) {
   }, {});
 }
 
+// Saves a transfer from the attached slip, pays the oldest unpaid items first, and clears the form.
+function recordSlipTransfer(transferAmount, slipText, recipientMatched) {
+  let remaining = transferAmount;
+  const transfer = {
+    id: crypto.randomUUID(),
+    date: value("#transfer-date"),
+    amount: transferAmount,
+    note: buildSlipNote(slipText, recipientMatched),
+    items: [],
+    slip: {
+      fileName: slipDraft.fileName,
+      image: slipDraft.image,
+      attachedDate: slipDraft.attachedDate,
+      recipientMatched,
+      checkedText: slipText,
+      remainingAfterTransfer: getRemainingAfterTransfer(transferAmount)
+    },
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    deletedAt: 0
+  };
+
+  for (const expense of getUnpaidExpenses()) {
+    if (remaining <= 0) break;
+
+    const due = round(expense.amount - expense.paid);
+    const applied = Math.min(due, remaining);
+    expense.paid = round(expense.paid + applied);
+    remaining = round(remaining - applied);
+    transfer.items.push({ expenseId: expense.id, amount: applied });
+  }
+
+  state.transfers.push(transfer);
+  payAmountEdited = false;
+  document.querySelector("#transfer-form")?.reset();
+  document.querySelector("#slip-attached-date").value = "";
+  slipDraft = null;
+  slipOcr = null;
+  const details = document.querySelector("#slip-details");
+  if (details) details.open = false;
+  renderSlipPreview();
+  renderSlipCheck();
+  saveState();
+  pushToSheet(true);
+  render();
+  return transfer;
+}
+
+// Mother's shortest path: once the slip has been read, save it straight away when it clearly shows
+// the cafe's name, the amount she set out to pay (any amount if she did not start from the pay
+// button), a date within the last week, and it is not a slip already recorded. Anything unclear
+// opens the form so she can check the picture and save it herself.
+function autoRecordSlip() {
+  if (!slipDraft?.image) return;
+  const text = value("#slip-text").trim();
+  const problems = slipProblems(text, slipDraft.expectedAmount);
+  if (problems.length) {
+    slipOcr = { ...slipOcr, state: "check", message: `ยังบันทึกให้ไม่ได้: ${problems.join(" · ")} ตรวจในรูปสลิป แล้วกดบันทึกเอง` };
+    openSlipDetails();
+    renderSlipCheck();
+    return;
+  }
+
+  const amount = extractSlipAmount(text);
+  document.querySelector("#transfer-amount").value = amount.toFixed(2);
+  document.querySelector("#transfer-date").value = parseSlipDate(text);
+  const transfer = recordSlipTransfer(amount, text, true);
+  const left = getOutstandingTotal();
+  slipOcr = {
+    state: "saved",
+    transferId: transfer.id,
+    message: `บันทึกการโอน ${money.format(amount)} แล้ว · ${left > 0 ? `เหลือค้าง ${money.format(left)}` : "ไม่มียอดค้าง"}`
+  };
+  renderSlipCheck();
+}
+
+function slipProblems(text, expectedAmount) {
+  const problems = [];
+  const payeeName = getPayee().name;
+  if (!payeeName) problems.push("ยังไม่ได้ตั้งชื่อบัญชีคาเฟ่ใน Apps Script");
+  else if (!isExpectedRecipient(text)) problems.push(`ไม่พบชื่อ ${payeeName}`);
+
+  const amount = extractSlipAmount(text);
+  if (!amount) problems.push("ไม่พบยอดเงิน");
+  else if (expectedAmount && Math.abs(amount - expectedAmount) > 0.004) {
+    problems.push(`ยอดในสลิป ${money.format(amount)} ไม่ตรงกับยอดที่จะจ่าย ${money.format(expectedAmount)}`);
+  }
+
+  const date = parseSlipDate(text);
+  const age = date ? Math.round((Date.parse(localDateString(new Date())) - Date.parse(date)) / 86400000) : NaN;
+  if (!date) problems.push("ไม่พบวันที่โอน");
+  else if (age < 0) problems.push(`วันที่ในสลิป ${date} ยังไม่ถึง`);
+  else if (age > 7) problems.push(`สลิปวันที่ ${date} เก่ากว่า 7 วัน`);
+
+  const duplicate = findDuplicateSlip(text);
+  if (duplicate) problems.push(`สลิปนี้บันทึกไปแล้ว (${duplicate.date} ${money.format(duplicate.amount)})`);
+  return problems;
+}
+
+// The bank's reference number identifies a slip. Without one, the date, time and amount together do.
+function slipFingerprint(text) {
+  const source = fixThaiVowels(text);
+  const ref = source.match(/(?:เลขที่รายการ|รหัสอ้างอิง|เลขที่อ้างอิง|หมายเลขอ้างอิง|ref(?:erence)?\.?(?:\s*no\.?)?)\s*[:：]?\s*([A-Za-z0-9]{10,})/i);
+  if (ref) return `ref:${ref[1].toUpperCase()}`;
+  const amount = extractSlipAmount(source);
+  const date = parseSlipDate(source);
+  const time = source.match(/(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)/);
+  return amount && date && time ? `at:${date}|${Number(time[1])}:${time[2]}|${amount}` : "";
+}
+
+function findDuplicateSlip(text) {
+  const key = slipFingerprint(text);
+  if (!key) return null;
+  return activeTransfers().find((transfer) => slipFingerprint(transfer.slip?.checkedText || "") === key) || null;
+}
+
+function openSlipDetails() {
+  const details = document.querySelector("#slip-details");
+  if (details) details.open = true;
+}
+
 async function handleSlipFile(event) {
   const file = event.target.files[0];
   if (!file) {
@@ -712,7 +809,9 @@ async function handleSlipFile(event) {
   slipDraft = {
     fileName: file.name,
     image: await resizeImage(file, 900, 0.72),
-    attachedDate: today
+    attachedDate: today,
+    // From the pay button (or typed before choosing the picture): the slip must show this amount.
+    expectedAmount: toNumber(value("#transfer-amount"))
   };
   renderSlipPreview();
   analyzeSlipText();
@@ -726,6 +825,7 @@ function readSlipText(image) {
   const syncUrl = getSyncUrl();
   if (!syncUrl || !image) {
     slipOcr = null;
+    openSlipDetails();
     renderSlipCheck();
     return;
   }
@@ -798,7 +898,8 @@ function finishSlipOcr(id, result) {
   const text = fixThaiVowels(result.text).trim();
   if (result.status !== "done" || !text) {
     const reason = result.status === "done" ? "ไม่พบตัวหนังสือในรูป" : result.error || "เกิดข้อผิดพลาด";
-    slipOcr = { id, state: "error", message: `อ่านสลิปไม่ได้ (${reason}) กรอกยอดและวันที่เองได้` };
+    slipOcr = { id, state: "error", message: `อ่านสลิปไม่ได้ (${reason}) กรอกยอดและวันที่เอง แล้วกดบันทึก` };
+    openSlipDetails();
     renderSlipCheck();
     return;
   }
@@ -806,8 +907,9 @@ function finishSlipOcr(id, result) {
   const textBox = document.querySelector("#slip-text");
   // Do not replace what Mother typed or pasted herself.
   if (textBox && !textBox.value.trim()) textBox.value = text;
-  slipOcr = { id, state: "done", message: "อ่านข้อความจากสลิปแล้ว ตรวจยอด วันที่ และชื่อผู้รับก่อนบันทึก" };
+  slipOcr = { id, state: "done", message: "อ่านข้อความจากสลิปแล้ว" };
   analyzeSlipText();
+  autoRecordSlip();
 }
 
 function renderSlipPreview() {
@@ -869,12 +971,21 @@ function renderSlipCheck() {
   const attachedDate = slipDraft?.attachedDate || value("#slip-attached-date");
   const attachedStatus = attachedDate ? `วันที่แนบสลิป ${escapeHtml(attachedDate)}` : "ยังไม่ได้แนบสลิป";
 
+  if (slipOcr?.state === "saved") {
+    box.className = "slip-check ok";
+    box.innerHTML = `
+      <strong>${escapeHtml(slipOcr.message)}</strong>
+      <button type="button" class="secondary slip-undo" data-undo-transfer="${escapeHtml(slipOcr.transferId)}">บันทึกผิด ยกเลิกรายการนี้</button>
+    `;
+    return;
+  }
+
   const slipAmount = extractSlipAmount(slipText);
   const amountMismatch = slipAmount && amount && slipAmount !== amount;
   const mismatchStatus = amountMismatch ? `ยอดในสลิป ${money.format(slipAmount)} ไม่ตรงกับยอดที่กรอก` : "";
   const ocrStatus = slipOcr?.message || "";
 
-  box.className = `slip-check ${(slipText && payeeName && !recipientMatched) || amountMismatch || slipOcr?.state === "error" ? "warning" : amount ? "ok" : ""}`;
+  box.className = `slip-check ${(slipText && payeeName && !recipientMatched) || amountMismatch || slipOcr?.state === "error" || slipOcr?.state === "check" ? "warning" : amount ? "ok" : ""}`;
   box.innerHTML = `
     ${ocrStatus ? `<span class="slip-ocr-status">${escapeHtml(ocrStatus)}</span>` : ""}
     <strong>${escapeHtml(nameStatus)}</strong>
@@ -1333,6 +1444,25 @@ function bindPay() {
     if (event.key === "Escape") closePayModal();
   });
   document.querySelector("#pay-done-button")?.addEventListener("click", startSlipForPayment);
+  document.querySelector("#pay-share-button")?.addEventListener("click", shareQr);
+}
+
+// Sends the QR picture through the phone's share sheet (LINE and so on). Where sharing files is not
+// supported, saves the picture instead.
+async function shareQr() {
+  const link = document.querySelector("#pay-qr-download");
+  if (!link?.href || link.getAttribute("href") === "#") return;
+  try {
+    const blob = await fetch(link.href).then((response) => response.blob());
+    const file = new File([blob], link.download || "ohm-promptpay.png", { type: "image/png" });
+    if (navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file], title: document.querySelector("#pay-modal-title")?.textContent || "QR พร้อมเพย์" });
+      return;
+    }
+  } catch (error) {
+    if (error?.name === "AbortError") return; // closed the share sheet
+  }
+  link.click();
 }
 
 function renderPayCard(outstanding, credit, unpaidCount) {

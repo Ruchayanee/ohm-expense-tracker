@@ -10,7 +10,7 @@
     <link rel="apple-touch-icon" href="./assets/mother-ohm-icon-180.png?v=20260811-mother-icon" />
     <link rel="icon" type="image/png" sizes="192x192" href="./assets/mother-ohm-icon-192.png?v=20260811-mother-icon" />
     <link rel="manifest" href="./manifest.webmanifest?v=20260811-mother-icon" />
-    <link rel="stylesheet" href="./styles.css?v=20261216-pay2" />
+    <link rel="stylesheet" href="./styles.css?v=20261216-auto" />
     <style>
       .payment-card {
         position: relative;
@@ -179,12 +179,15 @@
 
         <form id="transfer-form" class="panel">
           <h2>แนบสลิปหลังโอน</h2>
-          <p class="muted">โอนแล้วแนบรูปสลิปเพื่อบันทึกยอด ระบบจะตัดยอดค้างให้อัตโนมัติ ถ้าโอนบางส่วนจะเหลือยอดค้างไว้ให้</p>
+          <p class="muted">เลือกรูปสลิป ระบบจะอ่านชื่อผู้รับ ยอด และวันที่ แล้วบันทึกให้เอง ถ้ามีอะไรไม่ตรงจะให้ตรวจก่อน</p>
           <label class="field">
             <span>รูปสลิป</span>
             <input id="transfer-slip" type="file" accept="image/*" required />
           </label>
+          <div id="slip-check" class="slip-check muted">แนบสลิปแล้วระบบจะตรวจชื่อบัญชีและยอดให้</div>
           <div id="slip-preview" class="slip-preview muted">ยังไม่ได้แนบสลิป</div>
+          <details id="slip-details" class="slip-details">
+            <summary>ตรวจหรือแก้ไขเอง</summary>
           <label class="field">
             <span>วันที่โอน (จากข้อมูลในสลิป)</span>
             <input id="transfer-date" type="date" required />
@@ -201,9 +204,9 @@
             <span>ยอดโอนจากสลิป</span>
             <input id="transfer-amount" type="number" min="1" step="0.01" required />
           </label>
-          <div id="slip-check" class="slip-check muted">แนบสลิปแล้วระบบจะช่วยตรวจชื่อบัญชีและคำนวณยอดคงเหลือ</div>
           <input id="transfer-note" type="hidden" />
           <button type="submit">บันทึกการโอนจากสลิป</button>
+          </details>
         </form>
 
         <section class="panel">
@@ -237,7 +240,7 @@
       <div class="media-modal-card">
         <button id="qr-modal-close" class="install-close" type="button" aria-label="ปิด">×</button>
         <img id="qr-modal-image" alt="QR Code สำหรับโอนเงิน" />
-        <a id="qr-modal-download" class="button secondary" href="https://i.postimg.cc/QMvzFd8d/IMG-1752.jpg" download="ohm-transfer-qr.jpg" target="_blank" rel="noopener">บันทึกรูป QR</a>
+        <a id="qr-modal-download" class="button secondary" href="#" download="ohm-slip.jpg" target="_blank" rel="noopener">บันทึกรูป QR</a>
       </div>
     </div>
     <div id="pay-modal" class="media-modal hidden" role="dialog" aria-modal="true" aria-labelledby="pay-modal-title">
@@ -256,6 +259,6 @@
     </div>
     <script src="./config.js?v=20260810-sync"></script>
     <script src="./promptpay.js?v=20261216-pay"></script>
-    <script src="./app.js?v=20261216-ocr2"></script>
+    <script src="./app.js?v=20261216-auto"></script>
   </body>
 </html>

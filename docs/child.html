@@ -10,7 +10,7 @@
     <link rel="apple-touch-icon" href="./assets/ohm-wallet-icon.svg?v=20260811-wallet-svg" />
     <link rel="icon" type="image/svg+xml" href="./assets/ohm-wallet-icon.svg?v=20260811-wallet-svg" />
     <link rel="manifest" href="./child-manifest.webmanifest?v=20260811-smart-paste" />
-    <link rel="stylesheet" href="./styles.css?v=20261216-pay2" />
+    <link rel="stylesheet" href="./styles.css?v=20261216-auto" />
     <style>
       .official-panel {
         display: grid;
@@ -46,30 +46,19 @@
 
       <p id="mother-sync-status" class="sync-note muted">สถานะซิงก์จะแสดงหลังบันทึกรายการ</p>
 
-      <section class="panel payment-card" aria-label="ข้อมูลรับโอน">
+      <section id="pay-card" class="panel payment-card pay-card" aria-labelledby="pay-card-title">
         <div>
-          <p class="eyebrow dark">ข้อมูลรับโอน</p>
-          <h2>บัญชีสำหรับให้หม่าม๊าโอน</h2>
-          <p class="muted">ใช้ QR นี้เมื่อต้องส่งให้หม่าม๊าโอนค่าใช้จ่าย</p>
+          <p class="eyebrow dark">ให้หม่าม๊าโอน</p>
+          <h2 id="pay-card-title">ยอดค้างชำระ</h2>
         </div>
-        <div class="qr-transfer">
-          <button class="qr-preview-button" type="button" data-qr-src="https://i.postimg.cc/QMvzFd8d/IMG-1752.jpg" data-qr-alt="QR Code สำหรับโอนเงิน">
-            <img src="https://i.postimg.cc/QMvzFd8d/IMG-1752.jpg" alt="QR Code สำหรับโอนเงิน" />
-          </button>
-          <p>สแกน QR เพื่อโอนเงิน</p>
-          <a class="button secondary" href="https://i.postimg.cc/QMvzFd8d/IMG-1752.jpg" download="ohm-transfer-qr.jpg" target="_blank" rel="noopener">บันทึกรูป QR</a>
-        </div>
-        <div class="bank-box">
-          <div>
-            <span>ธนาคาร</span>
-            <strong>กสิกรไทย</strong>
-          </div>
-          <div>
-            <span>ชื่อบัญชี</span>
-            <strong>นาย รัชพล กุลวิทูรเวที</strong>
-          </div>
-        </div>
-        <p class="muted tiny-note">ไม่มีเลขบัญชี แสดงเฉพาะ QR และชื่อบัญชีตามรูป</p>
+        <strong id="pay-outstanding" class="pay-outstanding">฿0.00</strong>
+        <p id="pay-summary" class="muted pay-summary">กำลังโหลดยอดล่าสุด</p>
+        <label class="field pay-amount-field">
+          <span>ยอดที่จะให้โอน (แก้เป็นบางส่วนได้)</span>
+          <input id="pay-amount" type="number" min="0.01" step="0.01" inputmode="decimal" />
+        </label>
+        <button id="pay-button" class="pay-button" type="button">QR ให้หม่าม๊าโอน</button>
+        <p id="pay-payee" class="muted tiny-note">โอนผ่านพร้อมเพย์ของคาเฟ่</p>
       </section>
 
       <section class="panel smart-panel">
@@ -148,11 +137,26 @@
       <div class="media-modal-card">
         <button id="qr-modal-close" class="install-close" type="button" aria-label="ปิด">×</button>
         <img id="qr-modal-image" alt="QR Code สำหรับโอนเงิน" />
-        <a id="qr-modal-download" class="button secondary" href="https://i.postimg.cc/QMvzFd8d/IMG-1752.jpg" download="ohm-transfer-qr.jpg" target="_blank" rel="noopener">บันทึกรูป QR</a>
+        <a id="qr-modal-download" class="button secondary" href="#" download="ohm-slip.jpg" target="_blank" rel="noopener">บันทึกรูป QR</a>
+      </div>
+    </div>
+    <div id="pay-modal" class="media-modal hidden" role="dialog" aria-modal="true" aria-labelledby="pay-modal-title">
+      <div class="media-modal-card pay-modal-card">
+        <button id="pay-modal-close" class="install-close" type="button" aria-label="ปิด">×</button>
+        <p class="eyebrow dark">ให้หม่าม๊าสแกนจ่าย</p>
+        <h2 id="pay-modal-title" class="pay-modal-amount">฿0.00</h2>
+        <img id="pay-qr-image" class="pay-qr" alt="QR พร้อมเพย์สำหรับให้หม่าม๊าโอน" />
+        <p id="pay-modal-payee" class="pay-modal-payee"></p>
+        <p class="muted tiny-note">ส่งรูปนี้ให้หม่าม๊าทาง LINE ได้ หม่าม๊าเปิดแอปธนาคาร เลือกสแกนจากรูปภาพ ยอดเงินจะขึ้นให้เอง</p>
+        <div class="actions pay-modal-actions">
+          <a id="pay-qr-download" class="button secondary" href="#" download="ohm-promptpay.png">บันทึกรูป QR</a>
+          <button id="pay-share-button" type="button">ส่ง QR ให้หม่าม๊า</button>
+        </div>
       </div>
     </div>
     <script src="./config.js?v=20260810-sync"></script>
-    <script src="./app.js?v=20261216-ocr2"></script>
+    <script src="./promptpay.js?v=20261216-pay"></script>
+    <script src="./app.js?v=20261216-auto"></script>
     <script src="./official.js?v=20261216-delete"></script>
   </body>
 </html>
