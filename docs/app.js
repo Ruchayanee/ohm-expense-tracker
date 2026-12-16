@@ -98,7 +98,7 @@ function bindChild() {
     event.preventDefault();
 
     const now = Date.now();
-    state.expenses.push({
+    const expense = {
       id: crypto.randomUUID(),
       date: value("#expense-date"),
       category: value("#category"),
@@ -108,13 +108,19 @@ function bindChild() {
       createdAt: now,
       updatedAt: now,
       deletedAt: 0
-    });
+    };
+    state.expenses.push(expense);
 
     event.target.reset();
     document.querySelector("#expense-date").value = today;
     saveState();
     pushToSheet(true);
     render();
+    const saved = document.querySelector("#expense-saved");
+    if (saved) {
+      saved.textContent = `✓ บันทึก "${expense.description}" ${money.format(expense.amount)} แล้ว · ยอดค้างรวม ${money.format(getOutstandingTotal())}`;
+      saved.classList.remove("hidden");
+    }
   });
 
   document.querySelector("#expense-list")?.addEventListener("click", (event) => {
