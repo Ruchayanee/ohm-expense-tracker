@@ -10,225 +10,150 @@
     <link rel="apple-touch-icon" href="./assets/mother-ohm-icon-180.png?v=20260811-mother-icon" />
     <link rel="icon" type="image/png" sizes="192x192" href="./assets/mother-ohm-icon-192.png?v=20260811-mother-icon" />
     <link rel="manifest" href="./manifest.webmanifest?v=20260811-mother-icon" />
-    <link rel="stylesheet" href="./styles.css?v=20261216-auto" />
-    <style>
-      .payment-card {
-        position: relative;
-        overflow: hidden;
-        display: grid;
-        gap: 16px;
-        background:
-          radial-gradient(circle at top right, rgba(184, 149, 90, 0.24), transparent 13rem),
-          linear-gradient(145deg, rgba(255, 250, 241, 0.96), rgba(239, 227, 208, 0.9));
-      }
-
-      .payment-card::after {
-        position: absolute;
-        right: -48px;
-        top: -62px;
-        width: 180px;
-        height: 180px;
-        border: 1px solid rgba(184, 149, 90, 0.28);
-        border-radius: 999px;
-        content: "";
-      }
-
-      .eyebrow.dark {
-        color: var(--gold);
-      }
-
-      .bank-box {
-        display: grid;
-        gap: 12px;
-        border: 1px solid rgba(184, 149, 90, 0.28);
-        border-radius: 20px;
-        padding: 16px;
-        background: rgba(255, 255, 255, 0.56);
-      }
-
-      .qr-transfer {
-        display: grid;
-        justify-items: center;
-        gap: 10px;
-        text-align: center;
-        border: 1px solid rgba(184, 149, 90, 0.28);
-        border-radius: 24px;
-        padding: 16px;
-        background: rgba(11, 23, 48, 0.92);
-        color: var(--cream);
-      }
-
-      .qr-transfer img {
-        width: min(220px, 100%);
-        aspect-ratio: 1;
-        border: 10px solid #fff;
-        border-radius: 18px;
-        background: #fff;
-        object-fit: contain;
-        box-shadow: 0 18px 38px rgba(11, 23, 48, 0.22);
-      }
-
-      .qr-preview-button {
-        display: grid;
-        place-items: center;
-        width: min(244px, 100%);
-        aspect-ratio: 1;
-        overflow: hidden;
-        border-radius: 18px;
-        background: #fff;
-      }
-
-      .qr-preview-button img {
-        width: 122%;
-        height: 122%;
-        border: 0;
-        border-radius: 0;
-        object-fit: cover;
-        object-position: center;
-        box-shadow: none;
-      }
-
-      .qr-transfer p {
-        margin: 0;
-        color: rgba(255, 247, 234, 0.78);
-        font-size: 13px;
-        font-weight: 700;
-      }
-
-      .bank-box div {
-        display: flex;
-        justify-content: space-between;
-        gap: 14px;
-        align-items: baseline;
-      }
-
-      .bank-box span {
-        color: var(--muted);
-        font-size: 14px;
-        font-weight: 700;
-      }
-
-      .bank-box strong {
-        color: var(--navy);
-        text-align: right;
-      }
-
-      .tiny-note {
-        margin-bottom: 0;
-        font-size: 13px;
-      }
-
-      @media (max-width: 560px) {
-        .bank-box div {
-          align-items: flex-start;
-          flex-direction: column;
-          gap: 2px;
-        }
-
-        .bank-box strong {
-          text-align: left;
-        }
-      }
-
-      @media (min-width: 780px) {
-        .payment-card {
-          grid-column: 1 / -1;
-        }
-      }
-    </style>
+    <link rel="stylesheet" href="./styles.css?v=20261216-screens" />
   </head>
-  <body data-view="mother">
+  <body data-view="mother" class="mother-app">
     <header class="topbar">
       <div>
         <h1>โอม</h1>
       </div>
+      <button id="mother-refresh-button" class="icon-button" type="button" aria-label="ดึงข้อมูลล่าสุดจากโอม" title="ดึงข้อมูลล่าสุด">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" /><path d="M20 4v5h-5" /></svg>
+      </button>
     </header>
 
     <main class="app">
-      <section class="summary" aria-label="สรุปยอด">
-        <article><span>รายจ่ายรวม</span><strong id="total-expense">฿0</strong></article>
-        <article><span>ยอดค้าง</span><strong id="outstanding">฿0</strong></article>
-        <article><span>หม่าม๊าโอนแล้ว</span><strong id="paid-total">฿0</strong></article>
-        <article><span>จำนวนรายการ</span><strong id="expense-count">0</strong></article>
-      </section>
-
-      <section class="panel sync-lite" aria-label="รีเฟรชข้อมูล">
-        <div>
-          <p class="eyebrow dark">Live Sync</p>
-          <h2>ข้อมูลจากฝั่งโอม</h2>
-          <p id="mother-sync-status" class="muted">กำลังเตรียมดึงข้อมูลล่าสุด</p>
+      <!-- Home: two buttons, then the figures -->
+      <section data-screen="home" class="screen">
+        <div id="pay-card" class="home-buttons">
+          <button id="pay-button" class="home-button home-button-pay" type="button">
+            <svg class="home-button-icon" viewBox="0 0 48 48" aria-hidden="true">
+              <rect x="4" y="12" width="40" height="24" rx="4" />
+              <circle cx="24" cy="24" r="6" />
+              <path d="M10 18v0M38 30v0" />
+            </svg>
+            <span class="home-button-text">
+              <strong>ชำระยอดหนี้ค้าง</strong>
+              <span id="pay-outstanding" class="home-button-amount">฿0.00</span>
+              <small id="pay-summary">กำลังโหลดยอดล่าสุด</small>
+            </span>
+          </button>
+          <a class="home-button home-button-details" href="#details">
+            <svg class="home-button-icon" viewBox="0 0 48 48" aria-hidden="true">
+              <rect x="9" y="5" width="30" height="38" rx="4" />
+              <path d="M16 15h16M16 23h16M16 31h10" />
+            </svg>
+            <span class="home-button-text">
+              <strong>ตรวจรายละเอียดค่าใช้จ่าย</strong>
+              <small>รายการค้าง ประวัติการโอน ใบแจ้งหนี้</small>
+            </span>
+          </a>
         </div>
-        <button id="mother-refresh-button" class="secondary" type="button">รีเฟรชข้อมูลจากโอม</button>
+        <p id="mother-sync-status" class="sync-note muted">กำลังเตรียมดึงข้อมูลล่าสุด</p>
+
+        <section class="summary" aria-label="สรุปยอด">
+          <article><span>รายจ่ายรวม</span><strong id="total-expense">฿0</strong></article>
+          <article><span>ยอดค้าง</span><strong id="outstanding">฿0</strong></article>
+          <article><span>หม่าม๊าโอนแล้ว</span><strong id="paid-total">฿0</strong></article>
+          <article><span>จำนวนรายการ</span><strong id="expense-count">0</strong></article>
+        </section>
       </section>
 
-      <section class="layout">
-        <section id="pay-card" class="panel payment-card pay-card" aria-labelledby="pay-card-title">
-          <div>
-            <p class="eyebrow dark">จ่ายเงินให้โอม</p>
-            <h2 id="pay-card-title">ยอดค้างชำระ</h2>
-          </div>
-          <strong id="pay-outstanding" class="pay-outstanding">฿0.00</strong>
-          <p id="pay-summary" class="muted pay-summary">กำลังโหลดยอดล่าสุด</p>
-          <label class="field pay-amount-field">
-            <span>ยอดที่จะจ่าย (แก้เป็นจ่ายบางส่วนได้)</span>
-            <input id="pay-amount" type="number" min="0.01" step="0.01" inputmode="decimal" />
-          </label>
-          <button id="pay-button" class="pay-button" type="button">จ่ายเงิน</button>
-          <p id="pay-payee" class="muted tiny-note">โอนผ่านพร้อมเพย์ของคาเฟ่</p>
-        </section>
+      <!-- Pay: QR with the amount, big -->
+      <section data-screen="pay" class="screen hidden">
+        <a class="back-link" href="#home">‹ หน้าแรก</a>
+        <div class="panel pay-screen">
+          <p class="eyebrow dark">สแกนจ่ายด้วยแอปธนาคาร</p>
+          <h2 id="pay-modal-title" class="pay-screen-amount">฿0.00</h2>
+          <img id="pay-qr-image" class="pay-screen-qr" alt="QR พร้อมเพย์สำหรับจ่ายเงิน" />
+          <p id="pay-modal-payee" class="pay-modal-payee"></p>
+          <p id="pay-payee" class="hidden"></p>
+          <button id="pay-done-button" class="pay-done-button" type="button">โอนแล้ว แนบสลิป</button>
+          <a id="pay-qr-download" class="button secondary" href="#" download="ohm-promptpay.png">บันทึกรูป QR</a>
+          <p class="muted tiny-note">จ่ายจากมือถือเครื่องนี้: กดบันทึกรูป QR แล้วในแอปธนาคารเลือกสแกนจากรูปภาพ ยอดเงินจะขึ้นให้เอง</p>
+          <details class="pay-edit">
+            <summary>จ่ายไม่เต็มยอด? แก้ยอดที่จะจ่าย</summary>
+            <label class="field">
+              <span>ยอดที่จะจ่าย</span>
+              <input id="pay-amount" type="number" min="0.01" step="0.01" inputmode="decimal" />
+            </label>
+          </details>
+        </div>
+      </section>
 
-        <form id="transfer-form" class="panel">
-          <h2>แนบสลิปหลังโอน</h2>
-          <p class="muted">เลือกรูปสลิป ระบบจะอ่านชื่อผู้รับ ยอด และวันที่ แล้วบันทึกให้เอง ถ้ามีอะไรไม่ตรงจะให้ตรวจก่อน</p>
-          <label class="field">
-            <span>รูปสลิป</span>
-            <input id="transfer-slip" type="file" accept="image/*" required />
+      <!-- Slip: pick the picture, the rest is automatic -->
+      <section data-screen="slip" class="screen hidden">
+        <a class="back-link" href="#home">‹ หน้าแรก</a>
+        <form id="transfer-form" class="panel slip-screen">
+          <h2>แนบสลิป</h2>
+          <label class="slip-picker">
+            <input id="transfer-slip" class="visually-hidden" type="file" accept="image/*" required />
+            <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="10" width="36" height="28" rx="4" /><circle cx="17" cy="20" r="4" /><path d="M6 34l11-10 9 8 6-5 10 9" /></svg>
+            <strong>เลือกรูปสลิป</strong>
+            <small>ระบบจะอ่านยอดจากสลิป หักยอดค้าง และบันทึกให้เอง</small>
           </label>
-          <div id="slip-check" class="slip-check muted">แนบสลิปแล้วระบบจะตรวจชื่อบัญชีและยอดให้</div>
-          <div id="slip-preview" class="slip-preview muted">ยังไม่ได้แนบสลิป</div>
+          <div id="slip-check" class="slip-check muted">เลือกรูปสลิปจากอัลบั้ม หรือถ่ายรูปสลิป</div>
+          <div id="slip-preview" class="slip-preview muted hidden">ยังไม่ได้แนบสลิป</div>
           <details id="slip-details" class="slip-details">
             <summary>ตรวจหรือแก้ไขเอง</summary>
-          <label class="field">
-            <span>วันที่โอน (จากข้อมูลในสลิป)</span>
-            <input id="transfer-date" type="date" required />
-          </label>
-          <label class="field">
-            <span>วันที่แนบสลิปจริง</span>
-            <input id="slip-attached-date" type="date" readonly />
-          </label>
-          <label class="field">
-            <span>ข้อความจากสลิป (ถ้ามี)</span>
-            <textarea id="slip-text" rows="4" placeholder="วางข้อความจากสลิป เช่น วันที่ 22 กรกฎาคม 2569 ชื่อผู้รับ และยอด 1,000.00"></textarea>
-          </label>
-          <label class="field">
-            <span>ยอดโอนจากสลิป</span>
-            <input id="transfer-amount" type="number" min="1" step="0.01" required />
-          </label>
-          <input id="transfer-note" type="hidden" />
-          <button type="submit">บันทึกการโอนจากสลิป</button>
+            <label class="field">
+              <span>ยอดโอนจากสลิป</span>
+              <input id="transfer-amount" type="number" min="1" step="0.01" inputmode="decimal" required />
+            </label>
+            <label class="field">
+              <span>วันที่โอน</span>
+              <input id="transfer-date" type="date" required />
+            </label>
+            <label class="field">
+              <span>ข้อความจากสลิป</span>
+              <textarea id="slip-text" rows="4" placeholder="ข้อความที่อ่านได้จากสลิปจะขึ้นที่นี่"></textarea>
+            </label>
+            <input id="slip-attached-date" type="hidden" />
+            <input id="transfer-note" type="hidden" />
+            <button type="submit">บันทึกการโอน</button>
           </details>
         </form>
+      </section>
 
-        <section class="panel">
-          <h2>รายการค้างชำระ</h2>
-          <div id="unpaid-list" class="list"></div>
-        </section>
+      <!-- Details: everything that used to be on the main page -->
+      <section data-screen="details" class="screen hidden">
+        <a class="back-link" href="#home">‹ หน้าแรก</a>
+        <a class="button invoice-link" href="#invoice">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l3 3v15H6z" /><path d="M9 10h6M9 14h6M9 18h4" /></svg>
+          ใบแจ้งหนี้ A4 · พิมพ์ / ดาวน์โหลด PDF
+        </a>
+        <section class="layout">
+          <section class="panel">
+            <h2>รายการค้างชำระ</h2>
+            <div id="unpaid-list" class="list"></div>
+          </section>
 
-        <section class="panel">
-          <h2>ประวัติการโอน</h2>
-          <div id="transfer-list" class="list"></div>
-        </section>
+          <section class="panel">
+            <h2>ประวัติการโอน</h2>
+            <div id="transfer-list" class="list"></div>
+          </section>
 
-        <section class="panel">
-          <h2>สำรองข้อมูล</h2>
-          <p class="muted">ใช้เมื่อต้องย้ายข้อมูลหรือเก็บไฟล์สำรอง</p>
-          <div class="actions">
-            <button id="export-button" class="secondary" type="button">ดาวน์โหลดข้อมูล</button>
-            <button id="import-button" class="light" type="button">นำเข้าข้อมูล</button>
-            <button id="clear-button" class="danger" type="button">ล้างข้อมูล</button>
-          </div>
-          <input id="import-file" class="hidden" type="file" accept="application/json" />
+          <section class="panel">
+            <h2>สำรองข้อมูล</h2>
+            <p class="muted">ใช้เมื่อต้องย้ายข้อมูลหรือเก็บไฟล์สำรอง</p>
+            <div class="actions">
+              <button id="export-button" class="secondary" type="button">ดาวน์โหลดข้อมูล</button>
+              <button id="import-button" class="light" type="button">นำเข้าข้อมูล</button>
+              <button id="clear-button" class="danger" type="button">ล้างข้อมูล</button>
+            </div>
+            <input id="import-file" class="hidden" type="file" accept="application/json" />
+          </section>
         </section>
+      </section>
+
+      <!-- Invoice: A4, print or PDF -->
+      <section data-screen="invoice" class="screen hidden">
+        <div class="invoice-toolbar">
+          <a class="back-link" href="#details">‹ กลับ</a>
+          <button id="invoice-print-button" class="secondary" type="button">สั่งพิมพ์</button>
+          <button id="invoice-pdf-button" type="button">ดาวน์โหลด PDF</button>
+        </div>
+        <article id="invoice-sheet" class="invoice-sheet"></article>
       </section>
     </main>
 
@@ -236,29 +161,16 @@
     <form id="sync-form" class="hidden" method="post" target="sync-frame">
       <input id="sync-payload" name="payload" />
     </form>
-    <div id="qr-modal" class="media-modal hidden" role="dialog" aria-label="ดู QR Code ขนาดใหญ่">
+    <div id="qr-modal" class="media-modal hidden" role="dialog" aria-label="ดูรูปขนาดใหญ่">
       <div class="media-modal-card">
         <button id="qr-modal-close" class="install-close" type="button" aria-label="ปิด">×</button>
-        <img id="qr-modal-image" alt="QR Code สำหรับโอนเงิน" />
-        <a id="qr-modal-download" class="button secondary" href="#" download="ohm-slip.jpg" target="_blank" rel="noopener">บันทึกรูป QR</a>
-      </div>
-    </div>
-    <div id="pay-modal" class="media-modal hidden" role="dialog" aria-modal="true" aria-labelledby="pay-modal-title">
-      <div class="media-modal-card pay-modal-card">
-        <button id="pay-modal-close" class="install-close" type="button" aria-label="ปิด">×</button>
-        <p class="eyebrow dark">สแกนจ่ายด้วยแอปธนาคาร</p>
-        <h2 id="pay-modal-title" class="pay-modal-amount">฿0.00</h2>
-        <img id="pay-qr-image" class="pay-qr" alt="QR พร้อมเพย์สำหรับจ่ายเงิน" />
-        <p id="pay-modal-payee" class="pay-modal-payee"></p>
-        <p class="muted tiny-note">เปิดบนมือถือเครื่องเดียวกับแอปธนาคาร: กดบันทึกรูป QR แล้วเลือกสแกนจากรูปภาพในแอปธนาคาร ยอดเงินจะขึ้นให้เอง</p>
-        <div class="actions pay-modal-actions">
-          <a id="pay-qr-download" class="button secondary" href="#" download="ohm-promptpay.png">บันทึกรูป QR</a>
-          <button id="pay-done-button" type="button">โอนแล้ว แนบสลิป</button>
-        </div>
+        <img id="qr-modal-image" alt="รูปสลิป" />
+        <a id="qr-modal-download" class="button secondary" href="#" download="ohm-slip.jpg" target="_blank" rel="noopener">บันทึกรูป</a>
       </div>
     </div>
     <script src="./config.js?v=20260810-sync"></script>
     <script src="./promptpay.js?v=20261216-pay"></script>
-    <script src="./app.js?v=20261216-auto"></script>
+    <script src="./app.js?v=20261216-screens"></script>
+    <script src="./invoice.js?v=20261216-screens"></script>
   </body>
 </html>

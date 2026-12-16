@@ -45,6 +45,7 @@ function boot() {
   bindPay();
   bindAutoRefreshOnAppOpen();
   render();
+  bindScreens(); // after render: the pay screen needs the outstanding amount
   updateSyncStatus();
   autoPull();
   showIosInstallGuide();
@@ -130,7 +131,12 @@ function bindMother() {
   document.querySelector("#transfer-slip")?.addEventListener("change", handleSlipFile);
   document.querySelector("#slip-text")?.addEventListener("input", analyzeSlipText);
   document.querySelector("#transfer-amount")?.addEventListener("input", renderSlipCheck);
-  document.querySelector("#mother-refresh-button")?.addEventListener("click", () => pullFromSheet(false));
+  document.querySelector("#mother-refresh-button")?.addEventListener("click", (event) => {
+    const button = event.currentTarget;
+    button.classList?.add("is-spinning");
+    window.setTimeout(() => button.classList?.remove("is-spinning"), 1200);
+    pullFromSheet(false);
+  });
 
   document.querySelector("#transfer-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -728,7 +734,7 @@ function recordSlipTransfer(transferAmount, slipText, recipientMatched) {
 function autoRecordSlip() {
   if (!slipDraft?.image) return;
   const text = value("#slip-text").trim();
-  const problems = slipProblems(text, slipDraft.expectedAmount);
+  const problems = slipProblems(text);
   if (problems.length) {
     slipOcr = { ...slipOcr, state: "check", message: `ยังบันทึกให้ไม่ได้: ${problems.join(" · ")} ตรวจในรูปสลิป แล้วกดบันทึกเอง` };
     openSlipDetails();
@@ -739,27 +745,28 @@ function autoRecordSlip() {
   const amount = extractSlipAmount(text);
   document.querySelector("#transfer-amount").value = amount.toFixed(2);
   document.querySelector("#transfer-date").value = parseSlipDate(text);
+  const expected = slipDraft.expectedAmount;
   const transfer = recordSlipTransfer(amount, text, true);
   const left = getOutstandingTotal();
+  const credit = getCreditTotal();
   slipOcr = {
     state: "saved",
     transferId: transfer.id,
-    message: `บันทึกการโอน ${money.format(amount)} แล้ว · ${left > 0 ? `เหลือค้าง ${money.format(left)}` : "ไม่มียอดค้าง"}`
+    amount,
+    left,
+    note: expected && Math.abs(amount - expected) > 0.004 ? `หักตามยอดในสลิป (QR ตั้งไว้ ${money.format(expected)})` : "",
+    message: `บันทึกการโอน ${money.format(amount)} แล้ว · ${left > 0 ? `เหลือค้าง ${money.format(left)}` : credit > 0 ? `ไม่มียอดค้าง · เครดิต ${money.format(credit)}` : "ไม่มียอดค้าง"}`
   };
   renderSlipCheck();
 }
 
-function slipProblems(text, expectedAmount) {
+function slipProblems(text) {
   const problems = [];
   const payeeName = getPayee().name;
   if (!payeeName) problems.push("ยังไม่ได้ตั้งชื่อบัญชีคาเฟ่ใน Apps Script");
   else if (!isExpectedRecipient(text)) problems.push(`ไม่พบชื่อ ${payeeName}`);
 
-  const amount = extractSlipAmount(text);
-  if (!amount) problems.push("ไม่พบยอดเงิน");
-  else if (expectedAmount && Math.abs(amount - expectedAmount) > 0.004) {
-    problems.push(`ยอดในสลิป ${money.format(amount)} ไม่ตรงกับยอดที่จะจ่าย ${money.format(expectedAmount)}`);
-  }
+  if (!extractSlipAmount(text)) problems.push("ไม่พบยอดเงิน");
 
   const date = parseSlipDate(text);
   const age = date ? Math.round((Date.parse(localDateString(new Date())) - Date.parse(date)) / 86400000) : NaN;
@@ -917,7 +924,7 @@ function renderSlipPreview() {
   if (!preview) return;
 
   if (!slipDraft?.image) {
-    preview.className = "slip-preview muted";
+    preview.className = "slip-preview muted hidden";
     preview.textContent = "ยังไม่ได้แนบสลิป";
     return;
   }
@@ -945,6 +952,8 @@ function analyzeSlipText() {
 function renderSlipCheck() {
   const box = document.querySelector("#slip-check");
   if (!box) return;
+  // Once the slip is saved, the picker is no longer needed on the slip screen.
+  document.querySelector(".slip-picker")?.classList.toggle("hidden", slipOcr?.state === "saved");
 
   const amount = toNumber(value("#transfer-amount"));
   const slipText = value("#slip-text").trim();
@@ -972,10 +981,13 @@ function renderSlipCheck() {
   const attachedStatus = attachedDate ? `วันที่แนบสลิป ${escapeHtml(attachedDate)}` : "ยังไม่ได้แนบสลิป";
 
   if (slipOcr?.state === "saved") {
-    box.className = "slip-check ok";
+    box.className = "slip-check ok slip-done";
     box.innerHTML = `
+      <span class="slip-done-mark" aria-hidden="true">✓</span>
       <strong>${escapeHtml(slipOcr.message)}</strong>
-      <button type="button" class="secondary slip-undo" data-undo-transfer="${escapeHtml(slipOcr.transferId)}">บันทึกผิด ยกเลิกรายการนี้</button>
+      ${slipOcr.note ? `<span>${escapeHtml(slipOcr.note)}</span>` : ""}
+      ${hasScreens() ? `<a class="button" href="#home">กลับหน้าแรก</a>` : ""}
+      <button type="button" class="light slip-undo" data-undo-transfer="${escapeHtml(slipOcr.transferId)}">บันทึกผิด ยกเลิกรายการนี้</button>
     `;
     return;
   }
@@ -1434,6 +1446,7 @@ function bindPay() {
   amountInput.addEventListener("input", () => {
     payAmountEdited = true;
     updatePayButton();
+    if (currentScreen() === "pay") refreshPayQr();
   });
   document.querySelector("#pay-button")?.addEventListener("click", openPayModal);
   document.querySelector("#pay-modal-close")?.addEventListener("click", closePayModal);
@@ -1488,6 +1501,7 @@ function renderPayCard(outstanding, credit, unpaidCount) {
     ? `โอนเข้าพร้อมเพย์ของคาเฟ่${payee.name ? ` ${payee.name}` : ""} (${maskPromptPayId(payee.promptPayId)})`
     : "ยังไม่ได้ตั้งค่าพร้อมเพย์ของคาเฟ่ (PROMPTPAY_ID ใน Apps Script)");
   updatePayButton();
+  if (currentScreen() === "pay") refreshPayQr();
 }
 
 function updatePayButton() {
@@ -1497,17 +1511,18 @@ function updatePayButton() {
   button.disabled = !getPayee().promptPayId || !(amount > 0);
 }
 
-function openPayModal() {
+// Draws the PromptPay QR for the amount in #pay-amount. Returns false when there is nothing to pay.
+function refreshPayQr() {
   const payee = getPayee();
   const amount = toNumber(value("#pay-amount"));
-  if (!payee.promptPayId || !(amount > 0)) return;
+  if (!payee.promptPayId || !(amount > 0)) return false;
 
   let image;
   try {
     image = window.OhmPromptPay.qrDataUrl(window.OhmPromptPay.promptPayPayload(payee.promptPayId, Math.round(amount * 100)), 10);
   } catch (error) {
     alert(`สร้าง QR ไม่ได้: ${error.message}`);
-    return;
+    return false;
   }
 
   pendingPayAmount = amount;
@@ -1519,6 +1534,15 @@ function openPayModal() {
   download.download = `ohm-promptpay-${amount.toFixed(2)}.png`;
   setText("#pay-modal-title", money.format(amount));
   setText("#pay-modal-payee", `${payee.name || "พร้อมเพย์ของคาเฟ่"} · ${maskPromptPayId(payee.promptPayId)}`);
+  return true;
+}
+
+function openPayModal() {
+  if (!refreshPayQr()) return;
+  if (hasScreens()) {
+    goToScreen("pay");
+    return;
+  }
   document.querySelector("#pay-modal").classList.remove("hidden");
   document.querySelector("#pay-done-button")?.focus();
 }
@@ -1535,9 +1559,52 @@ function startSlipForPayment() {
   const dateInput = document.querySelector("#transfer-date");
   if (dateInput && !dateInput.value) dateInput.value = localDateString(new Date());
   renderSlipCheck();
-  document.querySelector("#transfer-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (hasScreens()) goToScreen("slip");
+  else document.querySelector("#transfer-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
   // Still inside the tap, so the phone lets the photo picker open.
   document.querySelector("#transfer-slip")?.click();
+}
+
+// Mother's page is split into screens (home, pay, slip, details, invoice) shown one at a time. The
+// address keeps the screen (#pay, #details...), so the phone's back gesture returns to the last one.
+function hasScreens() {
+  return Boolean(document.querySelector("[data-screen]"));
+}
+
+function currentScreen() {
+  return document.body?.dataset?.currentScreen || "";
+}
+
+function bindScreens() {
+  if (!hasScreens()) return;
+  window.addEventListener("popstate", showScreenFromAddress);
+  window.addEventListener("hashchange", showScreenFromAddress);
+  showScreenFromAddress();
+}
+
+function showScreenFromAddress() {
+  showScreen((location.hash || "#home").slice(1));
+}
+
+function showScreen(name) {
+  const screens = [...document.querySelectorAll("[data-screen]")];
+  const target = screens.find((screen) => screen.dataset.screen === name) || screens.find((screen) => screen.dataset.screen === "home");
+  if (!target) return;
+  // The QR needs the payee and an amount; without them there is nothing to show on the pay screen.
+  if (target.dataset.screen === "pay" && !refreshPayQr()) {
+    showScreen("home");
+    return;
+  }
+  const changed = document.body.dataset.currentScreen !== target.dataset.screen;
+  screens.forEach((screen) => screen.classList.toggle("hidden", screen !== target));
+  document.body.dataset.currentScreen = target.dataset.screen;
+  if (target.dataset.screen === "invoice") window.renderInvoice?.();
+  if (changed) window.scrollTo(0, 0);
+}
+
+function goToScreen(name) {
+  if (location.hash !== `#${name}`) history.pushState(null, "", `#${name}`);
+  showScreen(name);
 }
 
 function exportData() {
