@@ -10,7 +10,7 @@
     <link rel="apple-touch-icon" href="./assets/mother-ohm-icon-180.png?v=20260811-mother-icon" />
     <link rel="icon" type="image/png" sizes="192x192" href="./assets/mother-ohm-icon-192.png?v=20260811-mother-icon" />
     <link rel="manifest" href="./manifest.webmanifest?v=20260811-mother-icon" />
-    <link rel="stylesheet" href="./styles.css?v=20260819-live-sync" />
+    <link rel="stylesheet" href="./styles.css?v=20261216-pay2" />
     <style>
       .payment-card {
         position: relative;
@@ -162,35 +162,24 @@
       </section>
 
       <section class="layout">
-        <section class="panel payment-card" aria-label="ข้อมูลรับโอน">
+        <section id="pay-card" class="panel payment-card pay-card" aria-labelledby="pay-card-title">
           <div>
-            <p class="eyebrow dark">ข้อมูลรับโอน</p>
-            <h2>บัญชีสำหรับโอนเงิน</h2>
-            <p class="muted">QR และบัญชีอ้างอิงจากหน้า “ระบบบัญชี และ สต๊อก” ของ SN Kohlarn</p>
+            <p class="eyebrow dark">จ่ายเงินให้โอม</p>
+            <h2 id="pay-card-title">ยอดค้างชำระ</h2>
           </div>
-          <div class="qr-transfer">
-            <button class="qr-preview-button" type="button" data-qr-src="https://i.postimg.cc/QMvzFd8d/IMG-1752.jpg" data-qr-alt="QR Code สำหรับโอนเงิน">
-              <img src="https://i.postimg.cc/QMvzFd8d/IMG-1752.jpg" alt="QR Code สำหรับโอนเงิน" />
-            </button>
-            <p>สแกน QR เพื่อโอนเงิน</p>
-            <a class="button secondary" href="https://i.postimg.cc/QMvzFd8d/IMG-1752.jpg" download="ohm-transfer-qr.jpg" target="_blank" rel="noopener">บันทึกรูป QR</a>
-          </div>
-          <div class="bank-box">
-            <div>
-              <span>ธนาคาร</span>
-              <strong>กสิกรไทย</strong>
-            </div>
-            <div>
-              <span>ชื่อบัญชี</span>
-              <strong>นาย รัชพล กุลวิทูรเวที</strong>
-            </div>
-          </div>
-          <p class="muted tiny-note">ใช้สแกน QR ตามรูปเพื่อโอนเงิน</p>
+          <strong id="pay-outstanding" class="pay-outstanding">฿0.00</strong>
+          <p id="pay-summary" class="muted pay-summary">กำลังโหลดยอดล่าสุด</p>
+          <label class="field pay-amount-field">
+            <span>ยอดที่จะจ่าย (แก้เป็นจ่ายบางส่วนได้)</span>
+            <input id="pay-amount" type="number" min="0.01" step="0.01" inputmode="decimal" />
+          </label>
+          <button id="pay-button" class="pay-button" type="button">จ่ายเงิน</button>
+          <p id="pay-payee" class="muted tiny-note">โอนผ่านพร้อมเพย์ของคาเฟ่</p>
         </section>
 
         <form id="transfer-form" class="panel">
-          <h2>แนบสลิป</h2>
-          <p class="muted">แนบรูปสลิปแล้วใส่ยอดที่โอนจริง ระบบจะตัดยอดค้างให้อัตโนมัติ ถ้าโอนบางส่วนจะเหลือยอดค้างไว้ให้</p>
+          <h2>แนบสลิปหลังโอน</h2>
+          <p class="muted">โอนแล้วแนบรูปสลิปเพื่อบันทึกยอด ระบบจะตัดยอดค้างให้อัตโนมัติ ถ้าโอนบางส่วนจะเหลือยอดค้างไว้ให้</p>
           <label class="field">
             <span>รูปสลิป</span>
             <input id="transfer-slip" type="file" accept="image/*" required />
@@ -206,7 +195,7 @@
           </label>
           <label class="field">
             <span>ข้อความจากสลิป (ถ้ามี)</span>
-            <textarea id="slip-text" rows="4" placeholder="วางข้อความจากสลิป เช่น วันที่ 22 กรกฎาคม 2569 ชื่อผู้รับ รัชพล กุลวิทูรเวที และยอด 1,000.00"></textarea>
+            <textarea id="slip-text" rows="4" placeholder="วางข้อความจากสลิป เช่น วันที่ 22 กรกฎาคม 2569 ชื่อผู้รับ และยอด 1,000.00"></textarea>
           </label>
           <label class="field">
             <span>ยอดโอนจากสลิป</span>
@@ -251,9 +240,22 @@
         <a id="qr-modal-download" class="button secondary" href="https://i.postimg.cc/QMvzFd8d/IMG-1752.jpg" download="ohm-transfer-qr.jpg" target="_blank" rel="noopener">บันทึกรูป QR</a>
       </div>
     </div>
+    <div id="pay-modal" class="media-modal hidden" role="dialog" aria-modal="true" aria-labelledby="pay-modal-title">
+      <div class="media-modal-card pay-modal-card">
+        <button id="pay-modal-close" class="install-close" type="button" aria-label="ปิด">×</button>
+        <p class="eyebrow dark">สแกนจ่ายด้วยแอปธนาคาร</p>
+        <h2 id="pay-modal-title" class="pay-modal-amount">฿0.00</h2>
+        <img id="pay-qr-image" class="pay-qr" alt="QR พร้อมเพย์สำหรับจ่ายเงิน" />
+        <p id="pay-modal-payee" class="pay-modal-payee"></p>
+        <p class="muted tiny-note">เปิดบนมือถือเครื่องเดียวกับแอปธนาคาร: กดบันทึกรูป QR แล้วเลือกสแกนจากรูปภาพในแอปธนาคาร ยอดเงินจะขึ้นให้เอง</p>
+        <div class="actions pay-modal-actions">
+          <a id="pay-qr-download" class="button secondary" href="#" download="ohm-promptpay.png">บันทึกรูป QR</a>
+          <button id="pay-done-button" type="button">โอนแล้ว แนบสลิป</button>
+        </div>
+      </div>
+    </div>
     <script src="./config.js?v=20260810-sync"></script>
-    <script src="./app.js?v=20260819-unpaid-order"></script>
-    <script src="./reconcile.js?v=20260819-unpaid-order"></script>
-    <script src="./live-sync.js?v=20260819-live-sync"></script>
+    <script src="./promptpay.js?v=20261216-pay"></script>
+    <script src="./app.js?v=20261216-ocr2"></script>
   </body>
 </html>

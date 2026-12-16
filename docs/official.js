@@ -25,9 +25,11 @@ function openOfficialStatement(shouldPrint) {
 function loadOfficialState() {
   try {
     const data = JSON.parse(localStorage.getItem(OFFICIAL_STORAGE_KEY));
+    // Deleted rows stay in storage with deletedAt set; they do not belong on the statement.
+    const active = (rows) => (Array.isArray(rows) ? rows : []).filter((row) => !Number(row?.deletedAt || 0));
     return {
-      expenses: Array.isArray(data?.expenses) ? data.expenses : [],
-      transfers: Array.isArray(data?.transfers) ? data.transfers : []
+      expenses: active(data?.expenses),
+      transfers: active(data?.transfers)
     };
   } catch {
     return { expenses: [], transfers: [] };

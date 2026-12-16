@@ -1,19 +1,34 @@
 const STORAGE_KEY = "ohm-expenses-v1";
 const SYNC_URL_KEY = "ohm-apps-script-url";
+const SYNC_TOKEN_KEY = "ohm-sync-token";
 const INSTALL_PROMPT_KEY = "ohm-ios-install-prompt-seen";
 const AUTO_REFRESH_DELAY_MS = 1500;
+const AUTO_PULL_MS = 20000;
+const PULL_TIMEOUT_MS = 15000;
+const PUSH_VERIFY_FALLBACK_MS = 15000;
+const MAX_IMMEDIATE_PUSH_RETRIES = 2;
+const OCR_POLL_MS = 2500;
+const OCR_TIMEOUT_MS = 60000;
 const view = document.body.dataset.view;
 const money = new Intl.NumberFormat("th-TH", { style: "currency", currency: "THB" });
-const today = new Date().toISOString().slice(0, 10);
-const EXPECTED_ACCOUNT_NAME = "รัชพล กุลวิทูรเวที";
-const state = loadState();
+const today = localDateString(new Date());
+const PAYEE_KEY = "ohm-payee";
+const state = normalizeState(loadState());
 let bulkDraft = [];
 let slipDraft = null;
 let hiddenAt = 0;
 let isRefreshingApp = false;
+let pushInFlight = false;
+let pushFailures = 0;
+let verifyTimer = 0;
+let payAmountEdited = false;
+let pendingPayAmount = 0;
+// Slip reading: { id, state: "reading" | "done" | "error", message }
+let slipOcr = null;
 
 const syncUrlInput = document.querySelector("#sync-url");
 const syncStatus = document.querySelector("#sync-status");
+const motherSyncStatus = document.querySelector("#mother-sync-status");
 
 boot();
 
@@ -27,10 +42,11 @@ function boot() {
   bindChild();
   bindMother();
   bindQrModal();
+  bindPay();
   bindAutoRefreshOnAppOpen();
   render();
   updateSyncStatus();
-  autoPullForMother();
+  autoPull();
   showIosInstallGuide();
 }
 
@@ -61,6 +77,12 @@ function refreshAppFromNetwork() {
 }
 
 function bindSync() {
+  // The iframe also loads on an error or login page, and its content is cross-origin,
+  // so a load only triggers a check: success is shown after the sheet returns the new ids.
+  document.querySelector("#sync-frame")?.addEventListener("load", () => {
+    if (pushInFlight) verifyPush();
+  });
+
   document.querySelector("#save-sync-url")?.addEventListener("click", () => {
     localStorage.setItem(SYNC_URL_KEY, getSyncUrl());
     updateSyncStatus("บันทึกลิงก์แล้ว");
@@ -74,6 +96,7 @@ function bindChild() {
   document.querySelector("#expense-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
 
+    const now = Date.now();
     state.expenses.push({
       id: crypto.randomUUID(),
       date: value("#expense-date"),
@@ -81,7 +104,9 @@ function bindChild() {
       description: value("#description").trim(),
       amount: toNumber(value("#amount")),
       paid: 0,
-      createdAt: Date.now()
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: 0
     });
 
     event.target.reset();
@@ -89,6 +114,11 @@ function bindChild() {
     saveState();
     pushToSheet(true);
     render();
+  });
+
+  document.querySelector("#expense-list")?.addEventListener("click", (event) => {
+    const button = event.target.closest?.("[data-delete-expense]");
+    if (button) deleteExpense(button.dataset.deleteExpense);
   });
 
   document.querySelector("#analyze-bulk-button")?.addEventListener("click", analyzeBulkExpenses);
@@ -100,6 +130,7 @@ function bindMother() {
   document.querySelector("#transfer-slip")?.addEventListener("change", handleSlipFile);
   document.querySelector("#slip-text")?.addEventListener("input", analyzeSlipText);
   document.querySelector("#transfer-amount")?.addEventListener("input", renderSlipCheck);
+  document.querySelector("#mother-refresh-button")?.addEventListener("click", () => pullFromSheet(false));
 
   document.querySelector("#transfer-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -111,14 +142,22 @@ function bindMother() {
 
     const slipText = value("#slip-text").trim();
     const recipientMatched = isExpectedRecipient(slipText);
-    if (slipText && !recipientMatched) {
-      alert("ชื่อในข้อความสลิปยังไม่ตรงกับ รัชพล กุลวิทูรเวที กรุณาตรวจสลิปอีกครั้ง");
+    const payeeName = getPayee().name;
+    // Text read from the image can be imperfect, so a mismatch asks instead of refusing.
+    if (slipText && payeeName && !recipientMatched
+      && !confirm(`ไม่พบชื่อ ${payeeName} ในข้อความสลิป\nตรวจในรูปสลิปแล้วว่าโอนถูกบัญชี และต้องการบันทึกต่อใช่ไหม?`)) {
       return;
     }
 
     const transferAmount = toNumber(value("#transfer-amount"));
     if (!transferAmount) {
       alert("กรุณาใส่ยอดโอนจากสลิป");
+      return;
+    }
+
+    const slipAmount = extractSlipAmount(slipText);
+    if (slipAmount && slipAmount !== transferAmount
+      && !confirm(`ยอดในสลิป ${money.format(slipAmount)} ไม่ตรงกับยอดที่กรอก ${money.format(transferAmount)}\nบันทึกยอด ${money.format(transferAmount)} ใช่ไหม?`)) {
       return;
     }
 
@@ -137,7 +176,9 @@ function bindMother() {
         checkedText: slipText,
         remainingAfterTransfer: getRemainingAfterTransfer(transferAmount)
       },
-      createdAt: Date.now()
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      deletedAt: 0
     };
 
     for (const expense of getUnpaidExpenses()) {
@@ -151,14 +192,21 @@ function bindMother() {
     }
 
     state.transfers.push(transfer);
+    payAmountEdited = false;
     event.target.reset();
     document.querySelector("#slip-attached-date").value = "";
     slipDraft = null;
+    slipOcr = null;
     renderSlipPreview();
     renderSlipCheck();
     saveState();
     pushToSheet(true);
     render();
+  });
+
+  document.querySelector("#transfer-list")?.addEventListener("click", (event) => {
+    const button = event.target.closest?.("[data-delete-transfer]");
+    if (button) deleteTransfer(button.dataset.deleteTransfer);
   });
 
   document.querySelector("#export-button")?.addEventListener("click", exportData);
@@ -207,7 +255,109 @@ function loadState() {
 }
 
 function saveState() {
+  reconcileStatePayments(state);
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+}
+
+function normalizeState(data) {
+  const normalized = {
+    expenses: Array.isArray(data?.expenses) ? data.expenses : [],
+    transfers: Array.isArray(data?.transfers) ? data.transfers : []
+  };
+
+  reconcileStatePayments(normalized);
+  return normalized;
+}
+
+// Keep in step with reconcilePayments in apps-script/Code.gs.
+// Each transfer pays its listed items first. Whatever is left (an overpayment, or an item that was
+// already paid) is carried forward as credit and pays the oldest unpaid expenses, including later ones.
+// Deleted rows take no part: a deleted transfer pays nothing, and money that paid a deleted expense
+// is carried forward like an overpayment.
+function reconcileStatePayments(targetState) {
+  if (!Array.isArray(targetState.expenses) || !Array.isArray(targetState.transfers)) return;
+
+  for (const expense of targetState.expenses) {
+    expense.amount = toNumber(expense.amount);
+    expense.paid = isActive(expense) ? toNumber(expense.paid) : 0;
+  }
+
+  // With no transfer rows at all, paid is kept as stored (data from before transfers existed).
+  // Once any transfer row exists, even a deleted one, paid is always recomputed.
+  if (!targetState.transfers.length) return;
+  const transfers = activeTransfers(targetState);
+
+  for (const expense of activeExpenses(targetState)) {
+    expense.paid = 0;
+  }
+
+  for (const transfer of transfers.sort(byCreatedAt)) {
+    const items = Array.isArray(transfer.items) ? transfer.items : [];
+    const applied = applyTransferItems(targetState, items);
+    applyTransferByAmount(targetState, round(Number(transfer.amount || 0) - applied));
+  }
+}
+
+function isActive(row) {
+  return !Number(row?.deletedAt || 0);
+}
+
+function activeExpenses(targetState = state) {
+  return targetState.expenses.filter(isActive);
+}
+
+function activeTransfers(targetState = state) {
+  return targetState.transfers.filter(isActive);
+}
+
+function applyTransferItems(targetState, items) {
+  let total = 0;
+  for (const item of items) {
+    const expense = targetState.expenses.find((entry) => entry.id === item.expenseId && isActive(entry));
+    if (!expense) continue;
+
+    const due = Math.max(0, round(Number(expense.amount || 0) - Number(expense.paid || 0)));
+    const applied = Math.max(0, Math.min(due, Number(item.amount || 0)));
+    expense.paid = round(Number(expense.paid || 0) + applied);
+    total = round(total + applied);
+  }
+  return total;
+}
+
+function applyTransferByAmount(targetState, amount) {
+  let remaining = round(amount);
+  if (remaining <= 0) return 0;
+
+  for (const expense of getUnpaidExpensesFrom(targetState)) {
+    if (remaining <= 0) break;
+
+    const due = Math.max(0, round(Number(expense.amount || 0) - Number(expense.paid || 0)));
+    const applied = Math.min(due, remaining);
+    expense.paid = round(Number(expense.paid || 0) + applied);
+    remaining = round(remaining - applied);
+  }
+  return remaining;
+}
+
+function byCreatedAt(a, b) {
+  return Number(a.createdAt || 0) - Number(b.createdAt || 0) || String(a.id).localeCompare(String(b.id));
+}
+
+function getUnpaidExpensesFrom(targetState) {
+  return activeExpenses(targetState)
+    .filter((expense) => Number(expense.amount || 0) > Number(expense.paid || 0))
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)) || byCreatedAt(a, b));
+}
+
+function newestFirst(a, b) {
+  return Number(b.createdAt || 0) - Number(a.createdAt || 0)
+    || String(b.date).localeCompare(String(a.date))
+    || String(b.id).localeCompare(String(a.id));
+}
+
+function localDateString(date) {
+  const pad = (number) => String(number).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 function value(selector) {
@@ -223,9 +373,11 @@ function round(number) {
 }
 
 function getUnpaidExpenses() {
-  return state.expenses
-    .filter((expense) => expense.amount > expense.paid)
-    .sort((a, b) => String(a.date).localeCompare(String(b.date)) || a.createdAt - b.createdAt);
+  return getUnpaidExpensesFrom(state);
+}
+
+function getUnpaidExpensesForDisplay() {
+  return getUnpaidExpenses().sort(newestFirst);
 }
 
 function getStatus(expense) {
@@ -243,8 +395,11 @@ function escapeHtml(text) {
     .replaceAll("'", "&#39;");
 }
 
-function expenseHtml(expense) {
+function expenseHtml(expense, deletable = false) {
   const due = round(expense.amount - expense.paid);
+  const deleteButton = deletable
+    ? `<button class="item-delete" type="button" data-delete-expense="${escapeHtml(expense.id)}" aria-label="ลบรายการ ${escapeHtml(expense.description)}">ลบ</button>`
+    : "";
 
   return `
     <article class="item">
@@ -255,13 +410,19 @@ function expenseHtml(expense) {
         </div>
         <div class="amount">${money.format(expense.amount)}</div>
       </div>
-      <span class="badge">${getStatus(expense)} · ค้าง ${money.format(due)}</span>
+      <div class="item-footer">
+        <span class="badge">${getStatus(expense)} · ค้าง ${money.format(due)}</span>
+        ${deleteButton}
+      </div>
     </article>
   `;
 }
 
-function transferHtml(transfer) {
+function transferHtml(transfer, deletable = false) {
   const slip = transfer.slip || {};
+  const deleteButton = deletable
+    ? `<button class="item-delete" type="button" data-delete-transfer="${escapeHtml(transfer.id)}" aria-label="ลบรายการโอนวันที่ ${escapeHtml(transfer.date)}">ลบ</button>`
+    : "";
   const remainingText = typeof slip.remainingAfterTransfer === "number" && slip.remainingAfterTransfer <= 0
     ? "ไม่มียอดค้าง"
     : typeof slip.remainingAfterTransfer === "number"
@@ -281,7 +442,10 @@ function transferHtml(transfer) {
         <div class="amount">${money.format(transfer.amount)}</div>
       </div>
       ${slipHtml}
-      <span class="badge">${escapeHtml(remainingText)}</span>
+      <div class="item-footer">
+        <span class="badge">${escapeHtml(remainingText)}</span>
+        ${deleteButton}
+      </div>
     </article>
   `;
 }
@@ -292,21 +456,44 @@ function renderList(selector, html, emptyText) {
 }
 
 function render() {
-  const total = state.expenses.reduce((sum, expense) => sum + Number(expense.amount || 0), 0);
-  const paid = state.expenses.reduce((sum, expense) => sum + Number(expense.paid || 0), 0);
-  const outstanding = round(total - paid);
-  const newest = [...state.expenses].sort((a, b) => b.createdAt - a.createdAt);
-  const unpaid = getUnpaidExpenses();
-  const transfers = [...state.transfers].sort((a, b) => b.createdAt - a.createdAt);
+  reconcileStatePayments(state);
+  const expenses = activeExpenses();
+  const total = expenses.reduce((sum, expense) => sum + Number(expense.amount || 0), 0);
+  const paid = expenses.reduce((sum, expense) => sum + Number(expense.paid || 0), 0);
+  const outstanding = getOutstandingTotal();
+  const credit = getCreditTotal();
+  const newest = [...expenses].sort(newestFirst);
+  const unpaid = getUnpaidExpensesForDisplay();
+  const transfers = activeTransfers().sort((a, b) => byCreatedAt(b, a));
 
   setText("#total-expense", money.format(total));
   setText("#paid-total", money.format(paid));
   setText("#outstanding", money.format(outstanding));
-  setText("#expense-count", String(state.expenses.length));
-  renderList("#expense-list", newest.map(expenseHtml).join(""), "ยังไม่มีรายการ");
-  renderList("#unpaid-list", unpaid.map(expenseHtml).join(""), "ไม่มีรายการค้างชำระ");
-  renderList("#transfer-list", transfers.map(transferHtml).join(""), "ยังไม่มีประวัติการโอน");
+  renderCreditNote(credit);
+  renderPayCard(outstanding, credit, unpaid.length);
+  setText("#expense-count", String(expenses.length));
+  // Ohm deletes his own expenses; Mother deletes transfers she recorded.
+  renderList("#expense-list", newest.map((expense) => expenseHtml(expense, view === "child")).join(""), "ยังไม่มีรายการ");
+  renderList("#unpaid-list", unpaid.map((expense) => expenseHtml(expense)).join(""), "ไม่มีรายการค้างชำระ");
+  renderList("#transfer-list", transfers.map((transfer) => transferHtml(transfer, view === "mother")).join(""), "ยังไม่มีประวัติการโอน");
   bindSlipThumbs();
+}
+
+// Overpaid money shows as a small line under the outstanding total, so the big number stays on one line.
+function renderCreditNote(credit) {
+  const card = document.querySelector("#outstanding")?.parentElement;
+  if (!card) return;
+  let note = card.querySelector(".stat-note");
+  if (credit <= 0) {
+    note?.remove();
+    return;
+  }
+  if (!note) {
+    note = document.createElement("span");
+    note.className = "stat-note";
+    card.appendChild(note);
+  }
+  note.textContent = `เครดิตคงเหลือ ${money.format(credit)}`;
 }
 
 function setText(selector, text) {
@@ -332,7 +519,9 @@ function saveBulkExpenses() {
       description: expense.description,
       amount: expense.amount,
       paid: 0,
-      createdAt: createdAt + index
+      createdAt: createdAt + index,
+      updatedAt: createdAt + index,
+      deletedAt: 0
     });
   }
 
@@ -398,7 +587,11 @@ function parseThaiDate(line) {
 }
 
 function thaiMonthNumber(monthText) {
-  const clean = monthText.replaceAll(".", "").trim();
+  const clean = monthText.replaceAll(".", "").trim().toLowerCase();
+  const short = ["มค", "กพ", "มีค", "เมย", "พค", "มิย", "กค", "สค", "กย", "ตค", "พย", "ธค"].indexOf(clean);
+  if (short >= 0) return short + 1;
+  const english = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].indexOf(clean.slice(0, 3));
+  if (/^[a-z]+$/.test(clean) && english >= 0) return english + 1;
   const months = [
     ["มกรา", "มกราคม"],
     ["กุมภา", "กุมภาพันธ์"],
@@ -508,6 +701,7 @@ async function handleSlipFile(event) {
   const file = event.target.files[0];
   if (!file) {
     slipDraft = null;
+    slipOcr = null;
     document.querySelector("#slip-attached-date").value = "";
     renderSlipPreview();
     renderSlipCheck();
@@ -521,6 +715,98 @@ async function handleSlipFile(event) {
     attachedDate: today
   };
   renderSlipPreview();
+  analyzeSlipText();
+  // A larger copy for reading: small print on a slip needs more pixels than the stored preview.
+  readSlipText(await resizeImage(file, 1600, 0.85));
+}
+
+// Sends the slip to Apps Script, which reads it with Google Drive OCR, then asks for the text until it
+// is ready. The post goes through its own hidden iframe so it does not mix with data sync.
+function readSlipText(image) {
+  const syncUrl = getSyncUrl();
+  if (!syncUrl || !image) {
+    slipOcr = null;
+    renderSlipCheck();
+    return;
+  }
+
+  const id = crypto.randomUUID();
+  slipOcr = { id, state: "reading", message: "กำลังอ่านข้อความจากรูปสลิป..." };
+  renderSlipCheck();
+
+  let frame = document.querySelector("#ocr-frame");
+  if (!frame) {
+    frame = document.createElement("iframe");
+    frame.id = "ocr-frame";
+    frame.name = "ocr-frame";
+    frame.className = "hidden";
+    frame.title = "slip reading";
+    document.body.appendChild(frame);
+  }
+  const form = document.createElement("form");
+  form.method = "post";
+  form.action = syncUrl;
+  form.target = "ocr-frame";
+  form.className = "hidden";
+  const input = document.createElement("input");
+  input.type = "hidden";
+  input.name = "payload";
+  input.value = JSON.stringify({ action: "ocr", id, image, token: getSyncToken() });
+  form.appendChild(input);
+  document.body.appendChild(form);
+  form.submit();
+  form.remove();
+
+  const startedAt = Date.now();
+  const poll = () => {
+    if (slipOcr?.id !== id) return; // another slip was chosen
+    if (Date.now() - startedAt > OCR_TIMEOUT_MS) {
+      finishSlipOcr(id, { status: "error", error: "อ่านไม่ทันเวลา" });
+      return;
+    }
+    fetchOcrResult(id, (result) => {
+      if (result.status === "pending") window.setTimeout(poll, OCR_POLL_MS);
+      else finishSlipOcr(id, result);
+    });
+  };
+  window.setTimeout(poll, OCR_POLL_MS);
+}
+
+function fetchOcrResult(id, done) {
+  const syncUrl = getSyncUrl();
+  const callbackName = `receiveOcr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const script = document.createElement("script");
+  const separator = syncUrl.includes("?") ? "&" : "?";
+  const token = getSyncToken();
+  let finished = false;
+  const finish = (result) => {
+    if (finished) return;
+    finished = true;
+    window[callbackName] = () => {};
+    script.remove();
+    done(result);
+  };
+  window[callbackName] = (data) => finish(data && data.status ? data : { status: "error", error: data?.error || "ข้อมูลไม่ถูกต้อง" });
+  script.onerror = () => finish({ status: "pending" }); // a network hiccup: ask again
+  window.setTimeout(() => finish({ status: "pending" }), PULL_TIMEOUT_MS);
+  script.src = `${syncUrl}${separator}action=ocr&id=${encodeURIComponent(id)}&callback=${callbackName}${token ? `&token=${encodeURIComponent(token)}` : ""}`;
+  document.body.appendChild(script);
+}
+
+function finishSlipOcr(id, result) {
+  if (slipOcr?.id !== id) return;
+  const text = fixThaiVowels(result.text).trim();
+  if (result.status !== "done" || !text) {
+    const reason = result.status === "done" ? "ไม่พบตัวหนังสือในรูป" : result.error || "เกิดข้อผิดพลาด";
+    slipOcr = { id, state: "error", message: `อ่านสลิปไม่ได้ (${reason}) กรอกยอดและวันที่เองได้` };
+    renderSlipCheck();
+    return;
+  }
+
+  const textBox = document.querySelector("#slip-text");
+  // Do not replace what Mother typed or pasted herself.
+  if (textBox && !textBox.value.trim()) textBox.value = text;
+  slipOcr = { id, state: "done", message: "อ่านข้อความจากสลิปแล้ว ตรวจยอด วันที่ และชื่อผู้รับก่อนบันทึก" };
   analyzeSlipText();
 }
 
@@ -546,7 +832,7 @@ function analyzeSlipText() {
   const amount = extractSlipAmount(text);
   const slipDate = parseSlipDate(text);
   if (amount && !value("#transfer-amount")) {
-    document.querySelector("#transfer-amount").value = amount;
+    document.querySelector("#transfer-amount").value = amount.toFixed(2);
   }
   if (slipDate) {
     document.querySelector("#transfer-date").value = slipDate;
@@ -563,13 +849,17 @@ function renderSlipCheck() {
   const recipientMatched = isExpectedRecipient(slipText);
   const slipDate = parseSlipDate(slipText);
   const remaining = getRemainingAfterTransfer(amount);
+  const payeeName = getPayee().name;
   const nameStatus = !slipText
     ? "ยังไม่ได้ตรวจชื่อจากข้อความสลิป"
-    : recipientMatched
-      ? "ชื่อบัญชีตรง: รัชพล กุลวิทูรเวที"
-      : "ชื่อบัญชียังไม่ตรง กรุณาตรวจสลิป";
+    : !payeeName
+      ? "ยังไม่ได้ตั้งชื่อบัญชีรับเงิน จึงไม่ได้ตรวจชื่อ"
+      : recipientMatched
+        ? `ชื่อบัญชีตรง: ${payeeName}`
+        : "ชื่อบัญชียังไม่ตรง กรุณาตรวจสลิป";
+  const overpaid = round(amount - getOutstandingTotal());
   const amountStatus = amount
-    ? `ยอดโอน ${money.format(amount)} · ${remaining <= 0 ? "ไม่มียอดค้าง" : `ยอดคงเหลือ ${money.format(remaining)}`}`
+    ? `ยอดโอน ${money.format(amount)} · ${remaining <= 0 ? "ไม่มียอดค้าง" : `ยอดคงเหลือ ${money.format(remaining)}`}${overpaid > 0 ? ` · โอนเกิน ${money.format(overpaid)} เก็บเป็นเครดิตหักรายการถัดไป` : ""}`
     : "ยังไม่พบยอดโอน";
   const dateStatus = slipDate
     ? `วันที่โอนจากสลิป ${escapeHtml(slipDate)}`
@@ -579,37 +869,68 @@ function renderSlipCheck() {
   const attachedDate = slipDraft?.attachedDate || value("#slip-attached-date");
   const attachedStatus = attachedDate ? `วันที่แนบสลิป ${escapeHtml(attachedDate)}` : "ยังไม่ได้แนบสลิป";
 
-  box.className = `slip-check ${slipText && !recipientMatched ? "warning" : amount ? "ok" : ""}`;
+  const slipAmount = extractSlipAmount(slipText);
+  const amountMismatch = slipAmount && amount && slipAmount !== amount;
+  const mismatchStatus = amountMismatch ? `ยอดในสลิป ${money.format(slipAmount)} ไม่ตรงกับยอดที่กรอก` : "";
+  const ocrStatus = slipOcr?.message || "";
+
+  box.className = `slip-check ${(slipText && payeeName && !recipientMatched) || amountMismatch || slipOcr?.state === "error" ? "warning" : amount ? "ok" : ""}`;
   box.innerHTML = `
+    ${ocrStatus ? `<span class="slip-ocr-status">${escapeHtml(ocrStatus)}</span>` : ""}
     <strong>${escapeHtml(nameStatus)}</strong>
     <span>${escapeHtml(amountStatus)}</span>
+    ${mismatchStatus ? `<strong>${escapeHtml(mismatchStatus)}</strong>` : ""}
     <span>${dateStatus}</span>
     <span>${attachedStatus}</span>
   `;
 }
 
-function extractSlipAmount(text) {
-  const matches = [...String(text || "").matchAll(/\d[\d,]*(?:\.\d{1,2})?/g)]
-    .map((match) => toNumber(match[0]))
-    .filter((amount) => amount > 0);
+// Slips also carry long reference and account numbers, so only money-shaped numbers count: two
+// decimals ("815.00") or followed by บาท / THB. A number labelled จำนวน / ยอด / amount wins; fees are
+// skipped. Text that is just one number (typed by hand) is taken as the amount.
+// OCR often returns ำ as two characters (ํ + า), e.g. "จํานวน", which would not match "จำนวน".
+function fixThaiVowels(text) {
+  return String(text || "").replace(/\u0E4D\u0E32/g, "\u0E33");
+}
 
-  if (!matches.length) return 0;
-  return Math.max(...matches);
+function extractSlipAmount(text) {
+  const source = fixThaiVowels(text).replace(/\s+/g, " ");
+  const candidates = [];
+  const pattern = /(?<![\d,.])(\d{1,3}(?:,\d{3})+|\d+)(\.\d{2})?(?![\d,])(?:\.(?!\d))?\s*(บาท|thb|baht)?/gi;
+  for (const match of source.matchAll(pattern)) {
+    if (!match[2] && !match[3]) continue;
+    const amount = toNumber(match[1] + (match[2] || ""));
+    if (!(amount > 0)) continue;
+    // The label is the text between the previous number and this one, e.g. "จำนวน:" or "ค่าธรรมเนียม".
+    const label = source.slice(Math.max(0, match.index - 24), match.index).replace(/^[\s\S]*\d/, "");
+    if (/ค่าธรรมเนียม|fee|คงเหลือ|balance/i.test(label)) continue;
+    candidates.push({ amount, labelled: /จำนวน|ยอด|amount|total/i.test(label) });
+  }
+  const best = candidates.find((candidate) => candidate.labelled) || candidates[0];
+  if (best) return best.amount;
+
+  const only = source.trim().match(/^(?:฿\s*)?(\d{1,3}(?:,\d{3})+|\d+)(\.\d{1,2})?$/);
+  return only ? toNumber(only[1] + (only[2] || "")) : 0;
 }
 
 function parseSlipDate(text) {
-  const source = String(text || "");
-  const isoMatch = source.match(/\b(20\d{2}|25\d{2})[-/](\d{1,2})[-/](\d{1,2})\b/);
-  if (isoMatch) return formatDateParts(isoMatch[1], isoMatch[2], isoMatch[3]);
+  const source = fixThaiVowels(text);
+  for (const match of source.matchAll(/(?<!\d)(20\d{2}|25\d{2})[-/](\d{1,2})[-/](\d{1,2})(?!\d)/g)) {
+    const date = formatDateParts(match[1], match[2], match[3]);
+    if (date) return date;
+  }
 
-  const numericMatch = source.match(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})\b/);
-  if (numericMatch) return formatDateParts(numericMatch[3], numericMatch[2], numericMatch[1]);
+  for (const match of source.matchAll(/(?<![\d.])(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})(?![\d.])/g)) {
+    const date = formatDateParts(match[3], match[2], match[1]);
+    if (date) return date;
+  }
 
-  const thaiMatch = source.match(/(?:วันที่\s*)?(\d{1,2})\s*([ก-๙.]+)\s*(\d{2,4})?/);
-  if (thaiMatch) {
-    const month = thaiMonthNumber(thaiMatch[2]);
-    if (!month) return "";
-    return formatDateParts(thaiMatch[3] || new Date().getFullYear(), month, thaiMatch[1]);
+  // "16 ธ.ค. 69", "22 กรกฎาคม 2569", "16 Dec 2026"
+  for (const match of source.matchAll(/(?<!\d)(\d{1,2})\s*([ก-๙.]+|[a-z]{3,9}\.?)\s*(\d{4}|\d{2}(?!\d|:))?/gi)) {
+    const month = thaiMonthNumber(match[2]);
+    if (!month) continue;
+    const date = formatDateParts(match[3] || new Date().getFullYear(), month, match[1]);
+    if (date) return date;
   }
 
   return "";
@@ -617,7 +938,14 @@ function parseSlipDate(text) {
 
 function formatDateParts(yearInput, monthInput, dayInput) {
   let year = Number(yearInput);
-  if (year < 100) year += year >= 70 ? 2500 : 2000;
+  // A two-digit year on a Thai slip is usually Buddhist Era ("69" = 2569 = 2026). Take whichever
+  // reading lands nearer to this year.
+  if (year < 100) {
+    const now = new Date().getFullYear();
+    const christian = 2000 + year;
+    const buddhist = 2500 + year - 543;
+    year = Math.abs(buddhist - now) < Math.abs(christian - now) ? buddhist : christian;
+  }
   if (year > 2400) year -= 543;
 
   const month = Number(monthInput);
@@ -627,22 +955,54 @@ function formatDateParts(yearInput, monthInput, dayInput) {
   return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
+// Bank slips often shorten the surname ("นาย รัชพล ก." or "นาย รัชพล กุลวิ"). The first name must
+// match in full, and what follows it must be the start of the surname. A one-word payee name
+// (such as a shop name) must appear in full.
 function isExpectedRecipient(text) {
-  if (!text) return false;
-  const normalized = normalizeThaiName(text);
-  return normalized.includes(normalizeThaiName(EXPECTED_ACCOUNT_NAME));
+  const payeeName = getPayee().name;
+  if (!text || !payeeName) return false;
+
+  const [first, ...rest] = stripNameTitles(payeeName).split(/\s+/).filter(Boolean);
+  if (!first) return false;
+  const last = rest.join("");
+  if (!last) return normalizeThaiName(text).includes(normalizeThaiName(payeeName));
+
+  const tokens = stripNameTitles(text).split(/\s+/).filter(Boolean);
+  return tokens.some((token, index) => {
+    if (!token.startsWith(first)) return false;
+    const shown = (token.slice(first.length) || tokens[index + 1] || "").replace(/[.]+$/, "");
+    return shown.length > 0 && last.startsWith(shown);
+  });
+}
+
+function stripNameTitles(text) {
+  return fixThaiVowels(text)
+    .toLowerCase()
+    .replace(/(^|\s)(นางสาว|น\.ส\.|นาย|นาง)\s*/g, "$1")
+    .replace(/\b(mrs|mr|miss|ms)\b\.?\s*/g, "");
 }
 
 function normalizeThaiName(text) {
-  return String(text || "")
-    .replace(/นาย|นาง|นางสาว|mr|mrs|miss/gi, "")
-    .replace(/\s+/g, "")
-    .toLowerCase();
+  return stripNameTitles(text).replace(/\s+/g, "");
 }
 
 function getRemainingAfterTransfer(amount) {
-  const outstanding = state.expenses.reduce((sum, expense) => sum + Math.max(0, Number(expense.amount || 0) - Number(expense.paid || 0)), 0);
+  reconcileStatePayments(state);
+  const outstanding = getOutstandingTotal();
   return round(Math.max(0, outstanding - Number(amount || 0)));
+}
+
+function getOutstandingTotal() {
+  return round(activeExpenses().reduce((sum, expense) => sum + Math.max(0, Number(expense.amount || 0) - Number(expense.paid || 0)), 0));
+}
+
+// Money transferred but not yet matched to any expense. It pays the next expenses Ohm records.
+function getCreditTotal() {
+  const transfers = activeTransfers();
+  if (!transfers.length) return 0;
+  const transferred = transfers.reduce((sum, transfer) => sum + Number(transfer.amount || 0), 0);
+  const paid = activeExpenses().reduce((sum, expense) => sum + Number(expense.paid || 0), 0);
+  return round(Math.max(0, transferred - paid));
 }
 
 function buildSlipNote(slipText, recipientMatched) {
@@ -698,34 +1058,60 @@ function getSyncUrl() {
 }
 
 function updateSyncStatus(message) {
-  if (!syncStatus) return;
   const syncUrl = getSyncUrl();
-  syncStatus.textContent = message || (syncUrl ? "พร้อมซิงก์กับ Google Sheet" : "ยังไม่ได้ตั้งค่าลิงก์");
+  const text = message || (syncUrl ? "พร้อมซิงก์กับ Google Sheet" : "ยังไม่ได้ตั้งค่าลิงก์");
+  if (syncStatus) syncStatus.textContent = text;
+  if (motherSyncStatus) motherSyncStatus.textContent = text;
 }
 
-function autoPullForMother() {
-  if (view !== "mother" || !getSyncUrl()) return;
+function getSyncToken() {
+  return (localStorage.getItem(SYNC_TOKEN_KEY) || window.OHM_SYNC_TOKEN || "").trim();
+}
+
+function timeNow() {
+  return new Date().toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" });
+}
+
+// Both sides pull: Ohm's side needs Mother's transfers for the paid and outstanding totals.
+function autoPull() {
+  if (!getSyncUrl()) return;
   window.setTimeout(() => pullFromSheet(true), 250);
+  window.setInterval(() => {
+    if (document.visibilityState === "visible") pullFromSheet(true);
+  }, AUTO_PULL_MS);
 }
 
-function pushToSheet(silent) {
+function pushToSheet(silent, isRetry = false) {
   const syncUrl = getSyncUrl();
 
   if (!syncUrl) {
-    if (!silent) updateSyncStatus("กรุณาวางลิงก์ Apps Script ก่อน");
+    updateSyncStatus(silent ? "บันทึกในเครื่องแล้ว (ยังไม่ได้ตั้งค่าลิงก์ซิงก์)" : "กรุณาวางลิงก์ Apps Script ก่อน");
     return;
   }
 
+  if (!isRetry) pushFailures = 0;
   localStorage.setItem(SYNC_URL_KEY, syncUrl);
+  reconcileStatePayments(state);
   document.querySelector("#sync-form").action = syncUrl;
   document.querySelector("#sync-payload").value = JSON.stringify({
+    token: getSyncToken(),
     expenses: state.expenses,
     transfers: state.transfers.map(transferForSync),
     updatedAt: new Date().toISOString()
   });
+  pushInFlight = true;
+  window.clearTimeout(verifyTimer);
+  // If the iframe never loads (offline, blocked), still check the sheet after a while.
+  verifyTimer = window.setTimeout(verifyPush, PUSH_VERIFY_FALLBACK_MS);
   document.querySelector("#sync-form").submit();
 
-  if (!silent) updateSyncStatus("ส่งข้อมูลไป Google Sheet แล้ว");
+  updateSyncStatus(view === "child" ? "บันทึกในเครื่องแล้ว กำลังส่งให้ฝั่งแม่..." : "บันทึกในเครื่องแล้ว กำลังส่งไป Google Sheet...");
+}
+
+function verifyPush() {
+  window.clearTimeout(verifyTimer);
+  verifyTimer = 0;
+  pullFromSheet(true, { verify: true });
 }
 
 function transferForSync(transfer) {
@@ -742,7 +1128,78 @@ function transferForSync(transfer) {
   };
 }
 
-function pullFromSheet(silent = false) {
+// Merge rows from the sheet into local state by id instead of replacing it. For a row on both
+// sides the newer updatedAt wins, so a delete made here is not undone by an older copy from the
+// sheet. Rows only here, or newer here (still sending, or a failed send), are kept and counted.
+// Slip images live only on the device that attached them, so they are kept too.
+// Returns how many local rows the sheet is missing or has an older copy of.
+function mergeRemoteState(remote) {
+  let unsynced = 0;
+  const version = (row) => Number(row?.updatedAt || 0);
+  const merge = (localRows, remoteRows, keepImage) => {
+    const local = new Map(localRows.map((row) => [String(row.id), row]));
+    const merged = remoteRows.map((remoteRow) => {
+      const id = String(remoteRow.id);
+      const localRow = local.get(id);
+      local.delete(id);
+      if (localRow && version(localRow) > version(remoteRow)) {
+        unsynced += 1;
+        return localRow;
+      }
+      return keepImage ? withLocalSlipImage(remoteRow, localRow) : remoteRow;
+    });
+    unsynced += local.size;
+    return [...merged, ...local.values()];
+  };
+
+  state.expenses = merge(state.expenses, Array.isArray(remote.expenses) ? remote.expenses : [], false);
+  state.transfers = merge(state.transfers, Array.isArray(remote.transfers) ? remote.transfers : [], true);
+  return unsynced;
+}
+
+function withLocalSlipImage(remoteTransfer, localTransfer) {
+  const image = localTransfer?.slip?.image;
+  if (!image || remoteTransfer.slip?.image) return remoteTransfer;
+  return { ...remoteTransfer, slip: { ...(remoteTransfer.slip || {}), image } };
+}
+
+// A delete keeps the row with deletedAt set, so the other side and the sheet learn about it.
+function markDeleted(row) {
+  const now = Date.now();
+  row.deletedAt = now;
+  row.updatedAt = Math.max(now, Number(row.updatedAt || 0) + 1);
+}
+
+function deleteExpense(id) {
+  const expense = activeExpenses().find((entry) => String(entry.id) === String(id));
+  if (!expense) return;
+
+  const label = `${expense.description} ${money.format(expense.amount)}`;
+  const message = expense.paid > 0
+    ? `ลบ "${label}" ใช่ไหม?\nหม่าม๊าโอนชำระรายการนี้แล้ว ${money.format(expense.paid)} ยอดนี้จะกลายเป็นเครดิตหักรายการอื่นแทน`
+    : `ลบ "${label}" ใช่ไหม?\nรายการจะหายจากทั้งฝั่งโอมและฝั่งแม่`;
+  if (!confirm(message)) return;
+
+  markDeleted(expense);
+  saveState();
+  pushToSheet(true);
+  render();
+}
+
+function deleteTransfer(id) {
+  const transfer = activeTransfers().find((entry) => String(entry.id) === String(id));
+  if (!transfer) return;
+
+  const message = `ลบรายการโอน ${money.format(transfer.amount)} วันที่ ${transfer.date} ใช่ไหม?\nยอดที่ตัดไปจะกลับมาเป็นยอดค้าง`;
+  if (!confirm(message)) return;
+
+  markDeleted(transfer);
+  saveState();
+  pushToSheet(true);
+  render();
+}
+
+function pullFromSheet(silent = false, options = {}) {
   const syncUrl = getSyncUrl();
 
   if (!syncUrl) {
@@ -751,29 +1208,206 @@ function pullFromSheet(silent = false) {
   }
 
   localStorage.setItem(SYNC_URL_KEY, syncUrl);
-  const callbackName = `receiveSheetData_${Date.now()}`;
+  const callbackName = `receiveSheetData_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const script = document.createElement("script");
   const separator = syncUrl.includes("?") ? "&" : "?";
+  const token = getSyncToken();
+  let finished = false;
+
+  const finish = () => {
+    finished = true;
+    window.clearTimeout(timeoutId);
+    // A late JSONP response must still find a function, so leave a no-op behind.
+    window[callbackName] = () => {};
+    script.remove();
+  };
+
+  const fail = (message) => {
+    if (finished) return;
+    finish();
+    if (options.verify || pushInFlight) {
+      pushInFlight = false;
+      updateSyncStatus(`${message} ข้อมูลยังอยู่ในเครื่อง จะลองส่งใหม่อัตโนมัติ`);
+    } else if (!silent) {
+      updateSyncStatus(message);
+    }
+  };
+
+  const timeoutId = window.setTimeout(() => fail("ติดต่อ Google Sheet ไม่ทันเวลา"), PULL_TIMEOUT_MS);
 
   window[callbackName] = (data) => {
-    state.expenses = Array.isArray(data.expenses) ? data.expenses : [];
-    state.transfers = Array.isArray(data.transfers) ? data.transfers : [];
+    if (finished) return;
+    if (!data || data.error) {
+      fail(data?.error === "unauthorized" ? "รหัสซิงก์ไม่ถูกต้อง" : "ข้อมูลจาก Google Sheet ไม่ถูกต้อง");
+      return;
+    }
+    finish();
+    savePayee(data.payee);
+    const unsynced = mergeRemoteState(data);
     saveState();
     render();
-    if (!silent) updateSyncStatus("ดึงข้อมูลจาก Google Sheet แล้ว");
-    delete window[callbackName];
-    script.remove();
+    handleSyncResult(unsynced, options.verify);
   };
 
-  script.onerror = () => {
-    if (!silent) updateSyncStatus("ดึงข้อมูลไม่ได้ กรุณาตรวจลิงก์ Apps Script");
-    delete window[callbackName];
-    script.remove();
-  };
+  script.onerror = () => fail(silent || options.verify ? "ติดต่อ Google Sheet ไม่ได้" : "ดึงข้อมูลไม่ได้ กรุณาตรวจอินเทอร์เน็ตหรือลิงก์ Apps Script");
 
-  script.src = `${syncUrl}${separator}action=load&callback=${callbackName}`;
+  script.src = `${syncUrl}${separator}action=load&callback=${callbackName}${token ? `&token=${encodeURIComponent(token)}` : ""}`;
   document.body.appendChild(script);
   if (!silent) updateSyncStatus("กำลังดึงข้อมูลจาก Google Sheet...");
+}
+
+function handleSyncResult(unsynced, isVerify) {
+  if (!unsynced) {
+    if (pushInFlight || isVerify) {
+      pushInFlight = false;
+      pushFailures = 0;
+      updateSyncStatus(view === "child"
+        ? `ส่งข้อมูลให้ฝั่งแม่แล้ว (ยืนยันจากชีต ${timeNow()})`
+        : `บันทึกลง Google Sheet แล้ว (ยืนยันจากชีต ${timeNow()})`);
+      return;
+    }
+    updateSyncStatus(`อัปเดตล่าสุด ${timeNow()}`);
+    return;
+  }
+
+  // A routine pull while a send is still on its way: wait for that send's own check.
+  if (pushInFlight && !isVerify) return;
+
+  pushInFlight = false;
+  if (isVerify) pushFailures += 1;
+
+  if (!isVerify || pushFailures <= MAX_IMMEDIATE_PUSH_RETRIES) {
+    updateSyncStatus(`ยังไม่พบ ${unsynced} รายการในชีต กำลังส่งใหม่...`);
+    pushToSheet(true, true);
+    return;
+  }
+
+  updateSyncStatus(`ยังส่งไม่สำเร็จ ${unsynced} รายการ ข้อมูลยังอยู่ในเครื่อง จะลองใหม่อัตโนมัติ`);
+}
+
+// Where Mother's money goes: the cafe's PromptPay. Set in Code.gs (PROMPTPAY_ID, PAYEE_NAME) and sent
+// with the data, so the number is not in the public pages. config.js can set it for local testing.
+function getPayee() {
+  let stored = {};
+  try {
+    stored = JSON.parse(localStorage.getItem(PAYEE_KEY)) || {};
+  } catch {
+    stored = {};
+  }
+  return {
+    promptPayId: normalizePayeeId(stored.promptPayId || window.OHM_PROMPTPAY_ID || ""),
+    name: String(stored.name || window.OHM_PAYEE_NAME || "").trim()
+  };
+}
+
+function normalizePayeeId(raw) {
+  return window.OhmPromptPay?.normalisePromptPayId(raw) || "";
+}
+
+function savePayee(payee) {
+  if (!payee || typeof payee !== "object") return;
+  const next = { promptPayId: normalizePayeeId(payee.promptPayId), name: String(payee.name || "").trim() };
+  if (!next.promptPayId && !next.name) return;
+  localStorage.setItem(PAYEE_KEY, JSON.stringify(next));
+}
+
+function maskPromptPayId(id) {
+  if (!id) return "";
+  return id.length === 10 ? `xxx-xxx-${id.slice(-4)}` : `x-xxxx-xxxxx-${id.slice(-3, -1)}-${id.slice(-1)}`;
+}
+
+function bindPay() {
+  const amountInput = document.querySelector("#pay-amount");
+  if (!amountInput) return;
+
+  amountInput.addEventListener("input", () => {
+    payAmountEdited = true;
+    updatePayButton();
+  });
+  document.querySelector("#pay-button")?.addEventListener("click", openPayModal);
+  document.querySelector("#pay-modal-close")?.addEventListener("click", closePayModal);
+  document.querySelector("#pay-modal")?.addEventListener("click", (event) => {
+    if (event.target.id === "pay-modal") closePayModal();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closePayModal();
+  });
+  document.querySelector("#pay-done-button")?.addEventListener("click", startSlipForPayment);
+}
+
+function renderPayCard(outstanding, credit, unpaidCount) {
+  const card = document.querySelector("#pay-card");
+  if (!card) return;
+
+  const big = document.querySelector("#pay-outstanding");
+  big.textContent = money.format(outstanding);
+  big.classList.toggle("is-clear", outstanding <= 0);
+  setText("#pay-summary", outstanding > 0
+    ? `ค้าง ${unpaidCount} รายการ`
+    : credit > 0 ? `ไม่มียอดค้าง · มีเครดิต ${money.format(credit)}` : "ไม่มียอดค้าง");
+
+  // Follow the latest outstanding until Mother types her own amount.
+  const amountInput = document.querySelector("#pay-amount");
+  if (amountInput && (!payAmountEdited || !amountInput.value)) {
+    amountInput.value = outstanding > 0 ? outstanding.toFixed(2) : "";
+    payAmountEdited = false;
+  }
+
+  const payee = getPayee();
+  setText("#pay-payee", payee.promptPayId
+    ? `โอนเข้าพร้อมเพย์ของคาเฟ่${payee.name ? ` ${payee.name}` : ""} (${maskPromptPayId(payee.promptPayId)})`
+    : "ยังไม่ได้ตั้งค่าพร้อมเพย์ของคาเฟ่ (PROMPTPAY_ID ใน Apps Script)");
+  updatePayButton();
+}
+
+function updatePayButton() {
+  const button = document.querySelector("#pay-button");
+  if (!button) return;
+  const amount = toNumber(value("#pay-amount"));
+  button.disabled = !getPayee().promptPayId || !(amount > 0);
+}
+
+function openPayModal() {
+  const payee = getPayee();
+  const amount = toNumber(value("#pay-amount"));
+  if (!payee.promptPayId || !(amount > 0)) return;
+
+  let image;
+  try {
+    image = window.OhmPromptPay.qrDataUrl(window.OhmPromptPay.promptPayPayload(payee.promptPayId, Math.round(amount * 100)), 10);
+  } catch (error) {
+    alert(`สร้าง QR ไม่ได้: ${error.message}`);
+    return;
+  }
+
+  pendingPayAmount = amount;
+  const qr = document.querySelector("#pay-qr-image");
+  qr.src = image;
+  qr.alt = `QR พร้อมเพย์ ${money.format(amount)}`;
+  const download = document.querySelector("#pay-qr-download");
+  download.href = image;
+  download.download = `ohm-promptpay-${amount.toFixed(2)}.png`;
+  setText("#pay-modal-title", money.format(amount));
+  setText("#pay-modal-payee", `${payee.name || "พร้อมเพย์ของคาเฟ่"} · ${maskPromptPayId(payee.promptPayId)}`);
+  document.querySelector("#pay-modal").classList.remove("hidden");
+  document.querySelector("#pay-done-button")?.focus();
+}
+
+function closePayModal() {
+  document.querySelector("#pay-modal")?.classList.add("hidden");
+}
+
+// After paying, the transfer is recorded the usual way: attach the slip. The amount is filled in.
+function startSlipForPayment() {
+  closePayModal();
+  const amountInput = document.querySelector("#transfer-amount");
+  if (amountInput && pendingPayAmount) amountInput.value = pendingPayAmount.toFixed(2);
+  const dateInput = document.querySelector("#transfer-date");
+  if (dateInput && !dateInput.value) dateInput.value = localDateString(new Date());
+  renderSlipCheck();
+  document.querySelector("#transfer-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  // Still inside the tap, so the phone lets the photo picker open.
+  document.querySelector("#transfer-slip")?.click();
 }
 
 function exportData() {
@@ -789,18 +1423,47 @@ async function importData(event) {
   const file = event.target.files[0];
   if (!file) return;
 
-  const imported = JSON.parse(await file.text());
-  state.expenses = Array.isArray(imported.expenses) ? imported.expenses : [];
-  state.transfers = Array.isArray(imported.transfers) ? imported.transfers : [];
+  let imported;
+  try {
+    imported = JSON.parse(await file.text());
+  } catch {
+    alert("อ่านไฟล์ไม่ได้ กรุณาเลือกไฟล์ที่ได้จากปุ่มดาวน์โหลดข้อมูล");
+    return;
+  } finally {
+    event.target.value = "";
+  }
+
+  const count = restoreFromBackup(imported);
+  updateSyncStatus(`นำเข้าแล้ว ${count} รายการ`);
+}
+
+// Rows in the file come back as they were in the file (deleted ones stay deleted). They are given a
+// new updatedAt so they win over the sheet's copy. Rows not in the file are left as they are.
+function restoreFromBackup(imported) {
+  const now = Date.now();
+  const restore = (rows) => (Array.isArray(rows) ? rows : [])
+    .filter((row) => row && row.id)
+    .map((row) => ({ ...row, deletedAt: Number(row.deletedAt || 0), updatedAt: now }));
+  const upsert = (current, rows) => {
+    const byId = new Map(current.map((row) => [String(row.id), row]));
+    rows.forEach((row) => byId.set(String(row.id), row));
+    return [...byId.values()];
+  };
+
+  const expenses = restore(imported?.expenses);
+  const transfers = restore(imported?.transfers);
+  state.expenses = upsert(state.expenses, expenses);
+  state.transfers = upsert(state.transfers, transfers);
   saveState();
   render();
   pushToSheet(true);
+  return expenses.length + transfers.length;
 }
 
 function clearData() {
-  if (!confirm("ล้างข้อมูลทั้งหมดใช่ไหม?")) return;
-  state.expenses = [];
-  state.transfers = [];
+  if (!confirm("ล้างข้อมูลทั้งหมดใช่ไหม?\nรายการจะหายจากทั้งฝั่งโอมและฝั่งแม่ ควรกดดาวน์โหลดข้อมูลเก็บไว้ก่อน ถ้าต้องการกู้คืนให้ใช้ปุ่มนำเข้าข้อมูล")) return;
+  activeExpenses().forEach(markDeleted);
+  activeTransfers().forEach(markDeleted);
   saveState();
   pushToSheet(true);
   render();
