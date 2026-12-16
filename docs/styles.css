@@ -1709,3 +1709,33 @@ button.item-delete:hover {
   padding: 7px;
   overflow: visible;
 }
+
+/* Mother's page has no top bar: the home screen is just the buttons. */
+.screen-app.no-topbar .app {
+  padding-top: clamp(22px, 6vw, 40px);
+}
+
+.sync-row {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  margin-top: -6px;
+}
+
+.screen-app .sync-row .sync-note {
+  margin: 0;
+}
+
+.icon-button.icon-button-soft {
+  width: 40px;
+  min-height: 40px;
+  border-color: rgba(11, 23, 48, 0.14);
+  background: rgba(255, 250, 241, 0.85);
+}
+
+.icon-button.icon-button-soft svg {
+  width: 20px;
+  height: 20px;
+  stroke: var(--navy);
+}

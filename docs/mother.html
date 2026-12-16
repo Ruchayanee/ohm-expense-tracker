@@ -3,25 +3,16 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#0b1730" />
+    <meta name="theme-color" content="#f6efe3" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="โอม" />
     <title>โอม</title>
     <link rel="apple-touch-icon" href="./assets/mother-ohm-icon-180.png?v=20260811-mother-icon" />
     <link rel="icon" type="image/png" sizes="192x192" href="./assets/mother-ohm-icon-192.png?v=20260811-mother-icon" />
     <link rel="manifest" href="./manifest.webmanifest?v=20260811-mother-icon" />
-    <link rel="stylesheet" href="./styles.css?v=20261216-press" />
+    <link rel="stylesheet" href="./styles.css?v=20261216-clean" />
   </head>
-  <body data-view="mother" class="screen-app">
-    <header class="topbar">
-      <div>
-        <h1>โอม</h1>
-      </div>
-      <button id="mother-refresh-button" class="icon-button" type="button" aria-label="ดึงข้อมูลล่าสุดจากโอม" title="ดึงข้อมูลล่าสุด">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" /><path d="M20 4v5h-5" /></svg>
-      </button>
-    </header>
-
+  <body data-view="mother" class="screen-app no-topbar">
     <main class="app">
       <!-- Home: two buttons, then the figures -->
       <section data-screen="home" class="screen">
@@ -73,7 +64,12 @@
             </span>
           </a>
         </div>
-        <p id="mother-sync-status" class="sync-note muted">กำลังเตรียมดึงข้อมูลล่าสุด</p>
+        <div class="sync-row">
+          <p id="mother-sync-status" class="sync-note muted">กำลังเตรียมดึงข้อมูลล่าสุด</p>
+          <button id="mother-refresh-button" class="icon-button icon-button-soft" type="button" aria-label="ดึงข้อมูลล่าสุดจากโอม" title="ดึงข้อมูลล่าสุด">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" /><path d="M20 4v5h-5" /></svg>
+      </button>
+        </div>
 
         <section class="summary" aria-label="สรุปยอด">
           <article><span>รายจ่ายรวม</span><strong id="total-expense">฿0</strong></article>
@@ -194,7 +190,7 @@
     </div>
     <script src="./config.js?v=20260810-sync"></script>
     <script src="./promptpay.js?v=20261216-pay"></script>
-    <script src="./app.js?v=20261216-press"></script>
-    <script src="./invoice.js?v=20261216-press"></script>
+    <script src="./app.js?v=20261216-clean"></script>
+    <script src="./invoice.js?v=20261216-clean"></script>
   </body>
 </html>
