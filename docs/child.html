@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#0b1730" />
+    <meta name="theme-color" content="#f6efe3" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="ค่าใช้จ่าย" />
     <title>ค่าใช้จ่าย: ฝั่งโอม</title>
@@ -27,17 +27,7 @@
       }
     </style>
   </head>
-  <body data-view="child" class="screen-app">
-    <header class="topbar">
-      <div>
-        <p class="eyebrow">ฝั่งโอม</p>
-        <h1>ค่าใช้จ่าย</h1>
-      </div>
-      <button id="mother-refresh-button" class="icon-button" type="button" aria-label="ดึงข้อมูลล่าสุด" title="ดึงข้อมูลล่าสุด">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" /><path d="M20 4v5h-5" /></svg>
-      </button>
-    </header>
-
+  <body data-view="child" class="screen-app no-topbar">
     <main class="app">
       <!-- Home: three buttons, then the figures -->
       <section data-screen="home" class="screen">
@@ -108,7 +98,12 @@
             </span>
           </a>
         </div>
-        <p id="mother-sync-status" class="sync-note muted">สถานะซิงก์จะแสดงหลังบันทึกรายการ</p>
+        <div class="sync-row">
+          <p id="mother-sync-status" class="sync-note muted">สถานะซิงก์จะแสดงหลังบันทึกรายการ</p>
+          <button id="mother-refresh-button" class="icon-button icon-button-soft" type="button" aria-label="ดึงข้อมูลล่าสุด" title="ดึงข้อมูลล่าสุด">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" /><path d="M20 4v5h-5" /></svg>
+      </button>
+        </div>
 
         <section class="summary" aria-label="สรุปยอด">
           <article><span>รายจ่ายรวม</span><strong id="total-expense">฿0</strong></article>
